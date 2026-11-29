@@ -37,7 +37,7 @@ import json
 import zipfile
 
 # Drive helpers
-from services.drive_client import build_drive_service, DriveAuthError,
+from services.drive_client import build_drive_service, DriveAuthError
 from services.drive_folders import get_or_create_folder, sync_structure
 
 app = Flask(__name__)
@@ -106,6 +106,7 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
+REQUIRED_SCOPE = 'https://www.googleapis.com/auth/drive'
 def drive_auth_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
