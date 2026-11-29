@@ -894,21 +894,33 @@ def authorize_drive():
 @app.route('/auth/google/drive_callback')
 @login_required
 def drive_callback():
-    """Handles the callback for the faculty DRIVE authorization flow."""
+    next_url = session.pop('drive_auth_redirect_target', None)
+    if not is_safe_url(next_url):
+        next_url = url_for('faculty_dashboard')
+
     try:
-        # 1. Fetch the token from Google.
+        # Fetch the token from Google.
         token = google_drive_client.authorize_access_token()
-
-        # 2. Explicitly save the token into our own custom session key.
-        session['drive_auth_token'] = token
-        flash("Google Drive has been successfully authorized.", "success")
     except Exception as e:
-        flash(f"Drive authorization failed: {e}", "danger")
-    
-    # 3. Retrieve the stashed URL (and remove it from session so it doesn't linger)
-    # If the key is missing for some reason, fallback to 'faculty_dashboard'
-    next_url = session.pop('drive_auth_redirect_target', url_for('faculty_dashboard'))
+        app.logger.exception("Drive token exchange failed")
+        flash("Drive authorization failed. Please try again.", "danger")
+        return redirect(next_url)
 
+    scope = token.get('scope', '')
+    granted = scope.split() if isinstance(scope, str) else list(scope)
+    if REQUIRED_SCOPE not in granted:
+        flash("Drive permission was not granted. Please allow access to continue.", "warning")
+        return redirect(next_url)
+    
+    old = session.get('drive_auth_token') or {}
+    session['drive_auth_token'] = {
+        'access_token': token['access_token'],
+        'refresh_token': token.get('refresh_token') or old.get('refresh_token'),
+        'scope': scope,
+        'expires_at': token.get('expires_at'),
+    }
+
+    flash("Google Drive has been successfully authorized.", "success")
     return redirect(next_url)
 
 @app.route("/logout")
