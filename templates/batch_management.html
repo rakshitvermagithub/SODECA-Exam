@@ -245,6 +245,8 @@
                         {% set academic_term = drive_settings.get("academic_term") if drive_settings else None %}
                         {% set academic_session = drive_settings.get("academic_session") if drive_settings else None %}
                         
+                        <form id="sync_drive" action="/sync_drive_structure" method="post"></form>
+
                         <form action="{{ url_for('update_system_settings') }}" method="post" id="driveSettingsForm">
                             <div class="row g-3 align-items-end">
                                 
@@ -286,16 +288,17 @@
                                                 Current Master Folder
                                             </button>
                                         </a>
-                                        {% else %}
-                                        <button type="button" class="btn btn-google-drive px-4 py-2 d-none" id="syncStructureBtn">
-                                            <svg class="google-drive-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-                                                <path fill="#ffba00" d="M16.8 5h9.6L12.6 29.1H3L16.8 5Z"/>
-                                                <path fill="#0066da" d="M21.6 5h9.6L45 29.1h-9.6L21.6 5Z"/>
-                                                <path fill="#00ac47" d="M3 29.1h42L40.4 37H7.5L3 29.1Z"/>
-                                            </svg>
-                                            <span>Sync with Drive</span>
-                                        </button>
                                         {% endif %}
+                                        <form action="/sync_drive_structure" method="post">
+                                            <button form="sync_drive" type="submit" class="btn btn-google-drive px-4 py-2 d-none" id="syncStructureBtn">
+                                                <svg class="google-drive-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+                                                    <path fill="#ffba00" d="M16.8 5h9.6L12.6 29.1H3L16.8 5Z"/>
+                                                    <path fill="#0066da" d="M21.6 5h9.6L45 29.1h-9.6L21.6 5Z"/>
+                                                    <path fill="#00ac47" d="M3 29.1h42L40.4 37H7.5L3 29.1Z"/>
+                                                </svg>
+                                                <span>Sync with Drive</span>
+                                            </button>
+                                        </form>
                                         <!-- New Master Folder Button -->
                                         <button type="submit" class="btn btn-admin w-100 py-2 d-flex align-items-center justify-content-center gap-1">
                                             <i class="bi bi-plus-lg"></i> New Master Folder
