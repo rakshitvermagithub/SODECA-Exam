@@ -106,7 +106,7 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
-REQUIRED_SCOPE = 'https://www.googleapis.com/auth/drive'
+REQUIRED_SCOPE = 'https://www.googleapis.com/auth/drive.files'
 def drive_auth_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -908,10 +908,10 @@ def drive_callback():
         return redirect(next_url)
 
     scope = token.get('scope', '')
-    granted = scope.split() if isinstance(scope, str) else list(scope)
-    if REQUIRED_SCOPE not in granted:
-        flash("Drive permission was not granted. Please allow access to continue.", "warning")
-        return redirect(next_url)
+    # granted = scope.split() if isinstance(scope, str) else list(scope)
+    # if REQUIRED_SCOPE not in granted:
+    #     flash("Drive permission was not granted. Please allow access to continue.", "warning")
+    #     return redirect(next_url)
     
     old = session.get('drive_auth_token') or {}
     session['drive_auth_token'] = {
@@ -3216,148 +3216,64 @@ def update_drive_settings():
 
     return redirect(url_for("batch_management"))
 
-@app.route('/create_drive_structure', methods=["POST"])
+@app.route('/sync_drive_structure', methods=["POST"])
 @login_required
 @drive_auth_required 
-def create_drive_structure():
+def sync_drive_structure():
     user_role = session.get("user_role")
     if user_role != "admin" and user_role != "coordinator":
         abort(404)
 
-    # 1. Check if we have the token from Step 1
-    token = session.get('drive_auth_token')
-    if not token:
-        flash("Please authorize Google Drive first.", "warning")
-        return redirect(url_for('batch_management'))
-    
-    sys_config_dict = db.execute("SELECT master_folder_id FROM drive_settings WHERE id=1")
-    if sys_config_dict:
-        sys_config = sys_config_dict[0]
-        master_folder_id = sys_config["master_folder_id"]
-        if not master_folder_id:
-            flash("Kindly create a drive master folder before updating the structure", "warning")
-            return redirect(url_for("batch_management"))
+    # Master folder creation
+    curr_sys = db.execute("SELECT academic_session, academic_term, master_folder_name FROM drive_settings WHERE id=1")
+    if not curr_sys or not curr_sys[0]['master_folder_name']:
+        flash("Please create the master folder before syncing with Google Drive.", "warning")
+        return redirect(url_for("batch_management"))
 
-    curr_academic_session = ""
-    curr_academic_term = ""
-    curr_settings_row = db.execute("SELECT academic_session, academic_term FROM drive_settings")
-    if (curr_settings_row):
-        curr_settings = curr_settings_row[0]
-        curr_academic_session = curr_settings['academic_session']
-        curr_academic_term = curr_settings['academic_term']
-    else:
-        flash("Please update the drive master folder, before updating batch structure", "warning")
-        return redirect("batch_management")
-
-    # Get drive structure inputs
-    raw_batch_structure = request.form.get("structure_json")
-    # Guard against None or empty string before parsing
-    if not raw_batch_structure:
-        return "Missing structure configuration payload", 400
-    try:
-        batch_structure = json.loads(raw_batch_structure)
-    except (json.JSONDecodeError, TypeError):
-        return "Malformed configuration layout JSON received", 400
+    master_folder_name = curr_sys[0]['master_folder_name']
 
     try:
-        # 1. Build the Drive Service using the token
-        # We assume the token in session has what we need
-        creds = Credentials(
-            token=token.get('access_token'),
-            refresh_token=token.get('refresh_token'),
-            token_uri=app.config.get('GOOGLE_TOKEN_URI', 'https://oauth2.googleapis.com/token'),
-            client_id=app.config['DRIVE_CLIENT_ID'],
-            client_secret=app.config['DRIVE_CLIENT_SECRET'],
-            scopes=token.get('scope', [])
+        service = build_drive_service()
+    except DriveAuthError as e:
+        flash(str(e), "warning")
+        return redirect(url_for("batch_management"))
+
+    drive_master_folder_id = get_or_create_folder(service, master_folder_name, "root")
+    drive_master_folder_link = f"https://drive.google.com/drive/folders/{drive_master_folder_id}"
+
+    try:
+        db.execute(
+            "UPDATE drive_settings SET master_folder_id = ?, master_folder_link = ? WHERE id=1",
+            drive_master_folder_id, drive_master_folder_link
         )
-        
-        service = build('drive', 'v3', credentials=creds)
     except Exception as e:
-        flash (f"Google Drive Service Error: {e}", "danger")
-        print(e)
-        return redirect("batch_management.html")
-    
+        print(f"Database error while updating master folder ID and link: {e}")
+        flash("Database error syncing drive master folder", "danger")
+        return redirect(url_for("batch_management"))
+
+    # Fetch batch structure from the database
+    academic_session = curr_sys[0]['academic_session']
+    academic_term = curr_sys[0]['academic_term']
+    rows = db.execute(
+        "SELECT sem, branch, section FROM batch_structure WHERE academic_session = ? AND academic_term = ?",
+        academic_session, academic_term
+    )
+
+    if not rows:
+        flash("No batch structure found to sync with Google Drive. Please save the batch structure before syncing with Google Drive", "warning")
+        return redirect(url_for("batch_management"))
+
     try:
-        # 1. Open the transaction manually
-        db.execute("BEGIN TRANSACTION")
-
-        # 2. Track what we insert so we don't clear the structure table prematurely
-        structures_to_insert = []
-        sem_list = set()
-        branch_list = set()
-
-        db.execute("DELETE FROM drive_folder_map")
-        
-        for batch in batch_structure:
-            sem = batch["sem"]
-            sem_folder_id = get_or_create_folder(service, sem, master_folder_id)
-            
-            if sem_folder_id:
-                branch = batch["branch"]
-                branch_folder_id = get_or_create_folder(service, branch, sem_folder_id)
-
-                if branch_folder_id:
-                    section_list = [s.strip() for s in batch["section"].split(',') if s.strip()]
-                    
-                    for section in section_list:
-                        section_folder_id = get_or_create_folder(service, section, branch_folder_id)
-
-                        if section_folder_id:
-                            structures_to_insert.append((sem, branch, section))
-                            sem_list.add(sem)
-                            branch_list.add(branch)
-
-                            for form_name, form_title in form_dict.items():
-                                form_folder_id = get_or_create_folder(service, form_title, section_folder_id)
-
-                                if form_folder_id:
-                                    folder_map_id = f"{sem}_{branch}_{section}_{form_name}"
-
-                                    db.execute("""
-                                            INSERT INTO drive_folder_map (id, drive_folder_id, semester, branch, section, form_name) 
-                                            VALUES (?, ?, ?, ?, ?, ?) 
-                                        """, folder_map_id, form_folder_id, sem, branch, section, form_name)
-
-        # 3. Apply the layout changes at the very end
-        if structures_to_insert:
-            db.execute("""
-                DELETE FROM batch_structure WHERE academic_session = ? AND academic_term = ?
-            """, curr_academic_session, curr_academic_term)
-            # However, because we are inside a single transaction, looping individual executions is incredibly fast!
-            for item in structures_to_insert:
-                db.execute("""
-                    INSERT INTO batch_structure (sem, branch, section, academic_session, academic_term)
-                    VALUES (?, ?, ?, ?, ?)
-                """, item[0], item[1], item[2], curr_academic_session, curr_academic_term)
-
-        if sem_list and branch_list:
-            db.execute("DELETE FROM batch_structure_summary")
-            sem_list_str = ",".join(str(s) for s in sorted(sem_list))
-            branch_list_str = ",".join(sorted(branch_list))
-
-            db.execute("""
-                    INSERT INTO batch_structure_summary (id, sem_list, branch_list, updated_on)
-                    VALUES (1, ?, ?, datetime('now', '+5 hours', '+30 minutes'))
-                    ON CONFLICT (id) DO UPDATE SET
-                        sem_list = excluded.sem_list,
-                        branch_list = excluded.branch_list,
-                        updated_on = excluded.updated_on
-                """, sem_list_str, branch_list_str)
-
-        # 4. Commit everything if loops completed flawlessly
-        db.execute("COMMIT")
-        flash("Drive structure sync complete!", "success")
-
+        # Sync the structure with Google Drive
+        result = sync_structure(service, rows, drive_master_folder_id)
     except Exception as e:
-        # Roll back all changes instantly if an unhandled error/crash happens inside the transaction
-        print(f"Structure creation failed: {e}")
-        flash(f"An error occurred: {e}", "danger")
-        try:
-            db.execute("ROLLBACK")
-        except Exception:
-            pass
+        print(f"Error syncing structure with Google Drive: {e}")
+        flash("Error syncing structure with Google Drive", "danger")
+        return redirect(url_for("batch_management"))
 
-    return redirect(url_for('super_admin'))
+    new_count = sum(v["created"] for lvl in result.values() for v in lvl.values())
+    flash(f"Done. {new_count} new folders created.")
+    return redirect(url_for("batch_management"))
 
 @app.route("/visual_report", methods=["POST"])
 def visual_report():

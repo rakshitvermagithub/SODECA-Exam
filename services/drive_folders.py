@@ -29,6 +29,8 @@ def get_or_create_folder(service, name, parent_id):
     Single-folder get-or-create, used for the master folder.
     Raises on failure (never returns None), so callers can't accidentally
     create things at the Drive root.
+
+    Use parent_id = "root" to create folder in My Drive
     """
     safe_name = name.replace("\\", "\\\\").replace("'", "\\'")
     resp = service.files().list(
@@ -173,9 +175,7 @@ def ensure_level(service, items):
     return result
 
 
-def sync_structure(service, rows, master_id,
-                   sem_name=lambda s: f"Semester {s}",
-                   section_name=lambda s: f"Section {s}"):
+def sync_structure(service, rows, master_id):
     """
     returns {
         "semesters": {sem: {...}},
@@ -188,7 +188,7 @@ def sync_structure(service, rows, master_id,
 
     # Level 1: semesters
     sems = ensure_level(service, [
-        (sem, sem_name(sem), master_id) for sem in sorted(tree)
+        (sem, str(sem), master_id) for sem in sorted(tree)
     ])
 
     # Level 2: branches
@@ -199,7 +199,7 @@ def sync_structure(service, rows, master_id,
 
     # Level 3: sections
     sections = ensure_level(service, [
-        ((sem, br, sec), section_name(sec), branches[(sem, br)]["id"])
+        ((sem, br, sec), sec, branches[(sem, br)]["id"])
         for sem in sorted(tree)
         for br in sorted(tree[sem])
         for sec in sorted(tree[sem][br])
