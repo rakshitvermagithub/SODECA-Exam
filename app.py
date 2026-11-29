@@ -36,6 +36,10 @@ import pandas as pd
 import json
 import zipfile
 
+# Drive helpers
+from services.drive_client import build_drive_service, DriveAuthError,
+from services.drive_folders import get_or_create_folder, sync_structure
+
 app = Flask(__name__)
 app.config.from_object(Config)
 Session(app)
@@ -305,58 +309,6 @@ demoUsers = [
 #     sql = f"""INSERT INTO users (email, hash_password, role) 
 # VALUES ('{user["email"]}', '{hashed_pw}', '{user["role"]}');"""
 #     db.execute(sql)
-
-def get_or_create_folder(service, folder_name, parent_id=None):
-    """
-    Searches for a specific folder inside a parent folder.
-    If it exists, returns its ID. If not, creates it and returns the new ID.
-    """
-    try:
-        # 1. Search Query: Find folders with this specific name inside the parent
-        query_parts = [
-                    "mimeType = 'application/vnd.google-apps.folder'",
-                    f"name = '{folder_name}'",
-                    "trashed = false"
-                ]
-                
-        if parent_id:
-            query_parts.append(f"'{parent_id}' in parents")
-        
-        query = " and ".join(query_parts)    
-
-        results = service.files().list(
-            q=query, 
-            spaces='drive', 
-            fields='files(id, name)'
-        ).execute()
-        
-        files = results.get('files', [])
-
-        if files:
-            # Found it! Return the existing ID
-            print(f"Found existing folder: {folder_name} ({files[0]['id']})")
-            flash(f"Found existing folder: {folder_name}")
-            return files[0]['id']
-        else:
-            # Not found. Create it!
-            file_metadata = {
-                'name': folder_name,
-                'mimeType': 'application/vnd.google-apps.folder',
-            }
-
-            if parent_id:
-                file_metadata['parents'] = [parent_id]
-
-            folder = service.files().create(
-                body=file_metadata, 
-                fields='id'
-            ).execute()
-            print(f"Created new folder: {folder_name} ({folder.get('id')})")
-            return folder.get('id')
-
-    except Exception as e:
-        print(f"Error in get_or_create_folder: {e}")
-        return None
 
 # Returns if user is student, faculty or admin
 def role(user_id):
