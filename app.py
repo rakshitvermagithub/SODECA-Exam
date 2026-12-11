@@ -3248,10 +3248,35 @@ def sync_drive_structure():
 
     try:
         # Sync the structure with Google Drive
-        result = sync_structure(service, rows, drive_master_folder_id)
+        result = sync_structure(service, rows, drive_master_folder_id, form_dict)
     except Exception as e:
         print(f"Error syncing structure with Google Drive: {e}")
         flash("Error syncing structure with Google Drive", "danger")
+        return redirect(url_for("batch_management"))
+
+    try:
+        for folder in result["forms"].values():
+            folder_map_id = (
+                f"{folder['sem']}_{folder['branch']}_"
+                f"{folder['section']}_{folder['form_name']}"
+            )
+            db.execute("""
+                INSERT INTO drive_folder_map
+                    (id, drive_folder_id, semester, branch, section, form_name)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    drive_folder_id = excluded.drive_folder_id,
+                    semester = excluded.semester,
+                    branch = excluded.branch,
+                    section = excluded.section,
+                    form_name = excluded.form_name
+            """,
+                folder_map_id, folder["id"], str(folder["sem"]),
+                folder["branch"], folder["section"], folder["form_name"]
+            )
+    except Exception as e:
+        print(f"Database error while saving form folder IDs: {e}")
+        flash("Database error saving form folder IDs", "danger")
         return redirect(url_for("batch_management"))
 
     new_count = sum(v["created"] for lvl in result.values() for v in lvl.values())

@@ -175,12 +175,13 @@ def ensure_level(service, items):
     return result
 
 
-def sync_structure(service, rows, master_id):
+def sync_structure(service, rows, master_id, form_dict):
     """
     returns {
         "semesters": {sem: {...}},
         "branches":  {(sem, branch): {...}},
         "sections":  {(sem, branch, section): {...}},
+        "forms":     {(sem, branch, section, form_name): {...}},
     }
     where each {...} is {"id", "link", "created"}.
     """
@@ -205,7 +206,33 @@ def sync_structure(service, rows, master_id):
         for sec in sorted(tree[sem][br])
     ])
 
-    return {"semesters": sems, "branches": branches, "sections": sections}
+    form_folders = ensure_level(service, [
+        ((sem, br, sec, form_name), form_title, sections[(sem, br, sec)]["id"])
+        for sem in sorted(tree)
+        for br in sorted(tree[sem])
+        for sec in sorted(tree[sem][br])
+        for form_name, form_title in form_dict.items()
+    ])
+
+    forms = {}
+    for (sem, br, sec, form_name), folder in form_folders.items():
+        form = {
+            **folder,
+            "sem": sem,
+            "branch": br,
+            "section": sec,
+            "form_name": form_name,
+        }
+        print("New form added" + form_name)
+        forms[(sem, br, sec, form_name)] = form
+        sections[(sem, br, sec)].setdefault("forms", []).append(form)
+
+    return {
+        "semesters": sems,
+        "branches": branches,
+        "sections": sections,
+        "forms": forms,
+    }
 
 # --------------------------------------------------------------------------
 # Flask usage example
@@ -221,7 +248,7 @@ def sync_structure(service, rows, master_id):
 # if not master_id:
 #     raise RuntimeError("Could not resolve master folder")
 #
-# tree_result = sync_structure(service, rows, master_id)
+# tree_result = sync_structure(service, rows, master_id, form_dict)
 #
 # new_count = sum(v["created"] for lvl in tree_result.values() for v in lvl.values())
 # flash(f"Done. {new_count} new folders created.")
