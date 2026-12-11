@@ -223,7 +223,6 @@ def sync_structure(service, rows, master_id, form_dict):
             "section": sec,
             "form_name": form_name,
         }
-        print("New form added" + form_name)
         forms[(sem, br, sec, form_name)] = form
         sections[(sem, br, sec)].setdefault("forms", []).append(form)
 
