@@ -500,8 +500,13 @@ document.addEventListener('DOMContentLoaded', function () {
     const container = document.getElementById('semesterBlocksContainer');
     const submitBtn = document.getElementById('submitStructureBtn');
     const syncBtn = document.getElementById('syncStructureBtn');
+    const syncForm = document.getElementById('sync_drive');
     const academicSessionInput = document.getElementById('academicSession');
     const checkboxContainer = document.getElementById('semesterCheckboxContainer');
+
+    syncForm.addEventListener('submit', function () {
+        syncBtn.disabled = true;
+    });
 
      // Capture click events inside the branches matrix to process inline text button options deletes via event delegation
     branchCheckboxContainer.addEventListener('click', function(e) {
