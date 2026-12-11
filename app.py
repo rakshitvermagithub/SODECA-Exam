@@ -5,7 +5,7 @@ from cs50 import SQL
 from collections import defaultdict
 
 from backend.downloadData import download_bp
-from forms.definitions import FORM_DEFINITIONS, event_nature_options
+from forms.definitions import FORM_DEFINITIONS, event_nature_options, form_name_list, form_title, form_dict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 import uuid
@@ -151,9 +151,6 @@ def allowed_file(filename):
     return '.' in filename and \
            filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
-# List of technical names of forms defined(SQL Names)
-form_name_list = list(FORM_DEFINITIONS.keys())
-
 # Create tables for all the forms in FORM_DEFINITIONS
 for form in form_name_list:
     # Check if table named the form exists
@@ -200,20 +197,6 @@ for form in form_name_list:
             CHECK (status IN ('pending', 'accepted', 'rejected'))
             )"""
         )
-
-# List of title names of forms defined
-form_title = []
-form_values = []
-form_label = []
-for form in FORM_DEFINITIONS:
-
-    query = f"SELECT * FROM {form}"
-    form_values.append(db.execute(query))
-    form_title.append(FORM_DEFINITIONS[form]["title"])
-
-# form name and title dictionary
-form_dict = dict(zip(form_name_list, form_title))
-
 # Initialise table to store user login details
 db.execute("""
     CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,

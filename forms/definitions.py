@@ -907,3 +907,14 @@ FORM_DEFINITIONS = {
     }
 }
 
+# List of technical names of forms defined(SQL Names)
+form_name_list = list(FORM_DEFINITIONS.keys())
+
+# List of title names of forms defined
+form_title = []
+for form in FORM_DEFINITIONS:
+    query = f"SELECT * FROM {form}"
+    form_title.append(FORM_DEFINITIONS[form]["title"])
+    
+# form name and title dictionary
+form_dict = dict(zip(form_name_list, form_title))
