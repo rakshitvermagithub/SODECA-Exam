@@ -67,6 +67,17 @@
         padding-top: 1.25rem;
     }
 
+    .batch-source-panel {
+        min-height: 220px;
+        border-color: var(--admin-border) !important;
+    }
+
+    @media (max-width: 991.98px) {
+        .batch-source-panel {
+            min-height: 0;
+        }
+    }
+
     .btn-admin {
         background-color: var(--admin-navy);
         color: white;
@@ -333,8 +344,25 @@
 
                             <!-- Main Dynamic Matrices Layer -->
                             <div class="row g-4">
+                                <!-- Database-backed structure actions -->
+                                <div class="col-12 col-lg-3">
+                                    <div class="batch-source-panel h-100 d-flex flex-column align-items-center justify-content-center gap-2 p-3 border rounded bg-light-subtle text-center">
+                                        <div>
+                                            <h5 class="form-label mb-1">Fetch from student data</h5>
+                                        </div>
+                                        <div class="d-grid gap-2 w-80">
+                                            <button type="button" class="btn btn-success" id="fetchBatchStructureBtn">
+                                                <i class="bi bi-download me-1"></i>Fetch
+                                            </button>
+                                            <a href="{{ url_for('student_management_page') }}" class="btn btn-outline-secondary">
+                                                <i class="bi bi-box-arrow-up-right me-1"></i> Update student data
+                                            </a>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 <!-- Semesters Control Matrix -->
-                                <div class="col-12 col-lg-6">
+                                <div class="col-12 col-lg-4">
                                     <div class="d-flex align-items-center justify-content-between mb-2">
                                         <label class="form-label fw-bold small text-uppercase tracking-wider text-muted mb-0">Number of Semesters<span class="text-danger">*</span></label>
                                         <span class="badge bg-light text-secondary border rounded px-2 py-1 small fw-normal">Select Multiple</span>
@@ -352,7 +380,7 @@
                                 </div>
 
                                 <!-- Branches Control Matrix with Dynamic Inline Actions -->
-                                <div class="col-12 col-lg-6">
+                                <div class="col-12 col-lg-5">
                                     <div class="d-flex align-items-center justify-content-between mb-2">
                                         <label class="form-label fw-bold small text-uppercase tracking-wider text-muted mb-0">Active Academic Branches<span class="text-danger">*</span></label>
                                     </div>
