@@ -3107,7 +3107,23 @@ def update_batch_structure():
             pass
 
     return redirect(url_for("batch_management"))
-    
+
+@app.route("/fetch_batch_structure", methods=["POST"])
+@login_required
+def fetch_batch_structure():
+    user_role = session.get("user_role")
+    if user_role != "admin" and user_role != "coordinator":
+        abort(404)
+
+    # Get batch structure using student details table
+    section_list = db.execute("SELECT DISTINCT semester, branch, section FROM student_details")
+
+    # Create list of unique semester and branch from the batch_of_students
+    sem_list = sorted(set(section['semester'] for section in section_list))
+    branch_list = sorted(set(section['branch'] for section in section_list))
+
+    return {"sem_list": sem_list, "branch_list": branch_list, "section_list": section_list}
+
 @app.route('/sync_drive_structure', methods=["POST"])
 @login_required
 @drive_auth_required 
