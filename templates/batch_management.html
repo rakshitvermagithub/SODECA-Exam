@@ -51,6 +51,22 @@
         align-items: center;
     }
 
+    .section-heading {
+        margin: 0;
+        color: var(--admin-navy);
+        font-size: 1.1rem;
+        font-weight: 700;
+    }
+
+    .section-heading i {
+        color: var(--admin-accent);
+    }
+
+    .structure-actions {
+        border-top: 1px solid var(--admin-border);
+        padding-top: 1.25rem;
+    }
+
     .btn-admin {
         background-color: var(--admin-navy);
         color: white;
@@ -236,16 +252,17 @@
             <h3 class="form-title-admin">Batch Management</h3>
         </div>
 
-        <!-- ================= ROW 1: DRIVE BLOCK ================= -->
+        <!-- ================= SYSTEM SETTINGS ================= -->
         <div class="row g-4 drive-row-block mb-4">
             <div class="col-12">
                 <div class="card card-admin">
+                    <div class="card-header-admin">
+                        <h4 class="section-heading"><i class="bi bi-gear me-2"></i>System Settings</h4>
+                    </div>
                     <div class="card-body p-4">
                         {% set current_master_link = drive_settings.get("master_folder_link") if drive_settings else None %}
                         {% set academic_term = drive_settings.get("academic_term") if drive_settings else None %}
                         {% set academic_session = drive_settings.get("academic_session") if drive_settings else None %}
-                        
-                        <form id="sync_drive" action="/sync_drive_structure" method="post"></form>
 
                         <form action="{{ url_for('update_system_settings') }}" method="post" id="driveSettingsForm">
                             <div class="row g-3 align-items-end">
@@ -276,46 +293,37 @@
                                     <label for="folder_name_preview" class="form-label fw-semibold small text-uppercase tracking-wider text-muted mb-2">Folder Name</label>
                                     <input type="text" class="form-control py-2 font-monospace bg-light" id="folder_name_preview" name="master_folder_name" readonly placeholder="Session Term">
                                 </div>
+                            </div>
 
-                                <!-- 4. + New Master Folder & Current Master Folder Buttons (Stacked) -->
-                                <div class="col-12 col-md-3">
-                                    <div class="d-flex flex-column gap-2">
-                                        <!-- Current Master Folder Link -->
-                                        {% if current_master_link %}
-                                        <a href="{{ current_master_link }}" target="_blank" class="w-100 text-decoration-none">
-                                            <button type="button" class="btn btn-outline-secondary w-100 py-2 d-flex align-items-center justify-content-center gap-2">
-                                                <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" alt="Drive" width="20" height="20">
-                                                Current Master Folder
-                                            </button>
-                                        </a>
-                                        {% endif %}
-                                        <form action="/sync_drive_structure" method="post">
-                                            <button form="sync_drive" type="submit" class="btn btn-google-drive px-4 py-2 d-none" id="syncStructureBtn">
-                                                <svg class="google-drive-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-                                                    <path fill="#ffba00" d="M16.8 5h9.6L12.6 29.1H3L16.8 5Z"/>
-                                                    <path fill="#0066da" d="M21.6 5h9.6L45 29.1h-9.6L21.6 5Z"/>
-                                                    <path fill="#00ac47" d="M3 29.1h42L40.4 37H7.5L3 29.1Z"/>
-                                                </svg>
-                                                <span>Sync with Drive</span>
-                                            </button>
-                                        </form>
-                                        <!-- New Master Folder Button -->
-                                        <button type="submit" class="btn btn-admin w-100 py-2 d-flex align-items-center justify-content-center gap-1">
-                                            <i class="bi bi-plus-lg"></i> New Master Folder
-                                        </button>
-                                    </div>
-                                </div>                            
+                            <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-4 pt-3 border-top">
+                                {% if current_master_link %}
+                                <a href="{{ current_master_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center gap-2">
+                                    <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" alt="" width="20" height="20">
+                                    Open Current Master Folder
+                                    <i class="bi bi-box-arrow-up-right small"></i>
+                                </a>
+                                {% else %}
+                                <span class="small text-muted">Create a master folder to organize this session's files.</span>
+                                {% endif %}
+                                <button type="submit" class="btn btn-admin px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2">
+                                    <i class="bi bi-folder-plus"></i> Create Master Folder
+                                </button>
                             </div>
                         </form>
-
                     </div>
                 </div>
             </div>
         </div>
 
+        <form id="sync_drive" action="/sync_drive_structure" method="post"></form>
+
         <!-- ================= MAIN STRUCTURE FORM ================= -->
         <form action="{{ url_for('update_batch_structure') }}" method="post" id="structureForm">
             <input type="hidden" name="structure_json" id="structureJsonInput">
+
+            <div class="mb-3">
+                <h4 class="section-heading"><i class="bi bi-diagram-3 me-2"></i>Batch Structure</h4>
+            </div>
 
             <!-- ================= ROW 2: BASE CONFIG BLOCK ================= -->
             <div class="row g-4 mb-4" id="structureCard">
@@ -391,10 +399,17 @@
             <!-- ================= ROW 3+: DYNAMIC SEMESTER BLOCKS ================= -->
             <div id="semesterBlocksContainer"></div>
 
-            <div class="text-center mt-4 mb-5" id="submitStructureWrapper">
-                <button type="submit" class="btn btn-admin px-4 py-2 d-none" id="submitStructureBtn">
-                    <i class="bi bi-save-fill me-2"></i>Save Structure
-                </button>
+            <div class="structure-actions d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mt-4 mb-5" id="submitStructureWrapper">
+                <span class="small text-muted">Save your changes before syncing the structure to Google Drive.</span>
+                <div class="d-flex flex-column flex-sm-row gap-2">
+                    <button type="submit" class="btn btn-admin px-4 py-2 d-none" id="submitStructureBtn">
+                        <i class="bi bi-save-fill me-2"></i>Save Batch Structure
+                    </button>
+                    <button form="sync_drive" type="submit" class="btn btn-google-drive px-4 py-2 d-none" id="syncStructureBtn">
+                        <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" alt="" width="20" height="20">
+                        <span> Sync to Google Drive</span>
+                    </button>
+                </div>
             </div>
         </form>
 
