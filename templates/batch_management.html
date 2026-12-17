@@ -558,7 +558,52 @@ document.addEventListener('DOMContentLoaded', function () {
                 throw new Error(`Request failed with status ${response.status}`);
             }
             const data = await response.json();
-            console.log('Fetched batch structure:', data);
+            if (!data || !Array.isArray(data.sem_list) || !Array.isArray(data.branch_list) ||
+                !Array.isArray(data.section_list)) {
+                throw new Error('The server returned an invalid batch structure.');
+            }
+
+            const selectedSemesters = new Set(data.sem_list.map(semester => String(semester).trim()));
+            const selectedBranches = new Set(data.branch_list.map(branch => String(branch).trim()));
+            const structureRows = data.section_list.map(function (row) {
+                if (!row || typeof row !== 'object') {
+                    throw new Error('The server returned an invalid section row.');
+                }
+
+                const semester = String(row.semester ?? '').trim();
+                const branch = String(row.branch ?? '').trim();
+                if (!semester || !branch) {
+                    throw new Error('A section row is missing its semester or branch.');
+                }
+
+                return {
+                    sem: semester,
+                    branch,
+                    section: String(row.section ?? '').trim()
+                };
+            });
+            const structureData = buildDataFromExistingRows(structureRows);
+
+            checkboxContainer.querySelectorAll('.semester-checkbox').forEach(function (checkbox) {
+                checkbox.checked = selectedSemesters.has(checkbox.value);
+            });
+
+            branchCheckboxContainer.querySelectorAll('.branch-checkbox').forEach(function (checkbox) {
+                checkbox.checked = selectedBranches.has(checkbox.value);
+            });
+            selectedBranches.forEach(ensureBranchCheckbox);
+
+            selectedSemesters.forEach(function (semester) {
+                selectedBranches.forEach(function (branch) {
+                    if (!structureData[semester] || !structureData[semester][branch]) {
+                        structureData[semester] = structureData[semester] || {};
+                        structureData[semester][branch] = [{ section: '', group: '' }];
+                    }
+                });
+            });
+
+            renderStructure(structureData);
+            saveDraft();
         } catch (error) {
             console.error('Failed to fetch batch structure', error);
             alert('Unable to fetch batch structure. Please try again.');
@@ -608,8 +653,44 @@ document.addEventListener('DOMContentLoaded', function () {
                     .map(cb => cb.value.trim());
     }
 
+    function ensureBranchCheckbox(branch) {
+        const existing = Array.from(branchCheckboxContainer.querySelectorAll('.branch-checkbox'))
+            .find(checkbox => checkbox.value === branch);
+        if (existing) return existing;
+
+        const item = document.createElement('div');
+        item.className = 'col-6 col-sm-4 branch-item target-custom';
+
+        const formCheck = document.createElement('div');
+        formCheck.className = 'form-check';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'form-check-input branch-checkbox';
+        checkbox.value = branch;
+        checkbox.checked = true;
+
+        let idSuffix = branchCheckboxContainer.querySelectorAll('.branch-checkbox').length;
+        let checkboxId = `student_branch_${idSuffix}`;
+        while (document.getElementById(checkboxId)) {
+            idSuffix += 1;
+            checkboxId = `student_branch_${idSuffix}`;
+        }
+        checkbox.id = checkboxId;
+
+        const label = document.createElement('label');
+        label.className = 'form-check-label fw-medium text-dark ms-1';
+        label.htmlFor = checkboxId;
+        label.textContent = branch;
+
+        formCheck.append(checkbox, label);
+        item.appendChild(formCheck);
+        branchCheckboxContainer.appendChild(item);
+        return checkbox;
+    }
+
     function addSectionPairRow(pairsContainer, sectionVal, groupVal) {
-        if (!sectionVal) {
+        if (sectionVal === undefined || sectionVal === null) {
             const existingRowsCount = pairsContainer.querySelectorAll('.section-pair-row').length;
             sectionVal = String.fromCharCode(65 + existingRowsCount);
         }
@@ -655,10 +736,10 @@ document.addEventListener('DOMContentLoaded', function () {
         rows.forEach(function (row) {
             const sem = String(row.sem);
             const branch = row.branch;
-            const raw = row.section || '';
+            const raw = String(row.section || '').trim();
             const idx = raw.lastIndexOf('-');
-            const section = idx > -1 ? raw.substring(0, idx) : raw;
-            const group = idx > -1 ? raw.substring(idx + 1) : '';
+            const section = idx > -1 ? raw.substring(0, idx).trim() : raw;
+            const group = idx > -1 ? raw.substring(idx + 1).trim() : '';
             data[sem] = data[sem] || {};
             data[sem][branch] = data[sem][branch] || [];
             data[sem][branch].push({ section: section, group: group });
@@ -691,7 +772,7 @@ document.addEventListener('DOMContentLoaded', function () {
         pairsContainer.className = 'section-pairs-container';
         branchBlock.appendChild(pairsContainer);
 
-        const rows = (priorRows && priorRows.length) ? priorRows : [{ section: '', group: '' }];
+        const rows = (priorRows && priorRows.length) ? priorRows : [{ section: undefined, group: '' }];
         rows.forEach(function (pr) { addSectionPairRow(pairsContainer, pr.section, pr.group); });
 
         col.appendChild(branchBlock);
@@ -839,7 +920,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const addBtn = e.target.closest('.add-pair-btn');
         if (addBtn) {
             const branchBlock = addBtn.closest('.branch-block');
-            addSectionPairRow(branchBlock.querySelector('.section-pairs-container'), '', '');
+            addSectionPairRow(branchBlock.querySelector('.section-pairs-container'), undefined, '');
             saveDraft();
             return;
         }
