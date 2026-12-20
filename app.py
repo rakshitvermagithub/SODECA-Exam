@@ -263,6 +263,44 @@ db.execute("""
     )
 """)
 
+# Draft application table
+db.execute("""
+    CREATE TABLE applications (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id     INTEGER NOT NULL,
+        status      TEXT    NOT NULL DEFAULT 'draft'
+                            CHECK (status IN ('draft', 'submitted')),
+        last_step   INTEGER NOT NULL DEFAULT 0,
+        academic_session TEXT    NOT NULL,
+        academic_term    TEXT    NOT NULL,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        submitted_at TEXT,
+        FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+""")
+# Draft form table
+db.execute("""CREATE TABLE IF NOT EXISTS application_forms (
+        application_id INTEGER NOT NULL,
+        form_name      TEXT    NOT NULL,
+        position       INTEGER NOT NULL,   -- 0-based step number
+        PRIMARY KEY (application_id, form_name),
+        UNIQUE (application_id, position),
+        FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
+    )"""
+)
+# Draft form data table
+db.execute("""CREATE TABLE IF NOT EXISTS application_forms_data (
+        application_id INTEGER NOT NULL,
+        form_name      TEXT    NOT NULL,
+        data           TEXT    NOT NULL DEFAULT '{}' CHECK (json_valid(data)),
+        completed      INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+        updated_at     TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (application_id, form_name),
+        FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
+    )"""
+)
+
 # Dictionary containing folder names of different semesters
 semester_dict = {"1": "I Semester", "2": "II Semester", "3": "III Semester",
              "4": "IV Semester", "5": "V Semester", "6": "VI Semester",
