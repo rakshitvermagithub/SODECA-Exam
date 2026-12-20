@@ -1163,15 +1163,33 @@ def verify_student_details():
 
         academic_session_row = db.execute("SELECT academic_session, academic_term FROM drive_settings")
         if not academic_session_row:
-            print("System for this acadmeic session and term not configured, please contact admin")
-            flash("System for this acadmeic session and term not configured, please contact admin", "danger")
+            print("System for this academic session and term not configured, please contact admin")
+            flash("System for this academic session and term not configured, please contact admin", "danger")
             return redirect(url_for('sodeca_forms'))
         
         session["academic_session"] = academic_session_row[0].get("academic_session")
         session["academic_term"] = academic_session_row[0].get("academic_term")
 
         print(f"Verified: {verified_details}")
-        return redirect(url_for('fill_form'))
+
+        selected_forms = session["selected_forms"]
+        application_id = db.execute("""
+            INSERT INTO applications (user_id, academic_session, academic_term)
+            VALUES (?, ?, ?)
+        """, session["user_id"], session["academic_session"], session["academic_term"])
+
+        for position, form_name in enumerate(selected_forms):
+            db.execute("""
+                INSERT INTO application_forms (application_id, form_name, position)
+                VALUES (?, ?, ?)
+            """, application_id, form_name, position)
+
+            db.execute("""
+                INSERT INTO application_forms_data (application_id, form_name)
+                VALUES (?, ?)
+            """, application_id, form_name)
+
+        return redirect(url_for('fill_form', application_id=application_id, step=0))
     else:
         # Get student details if already present
         # Variable stores a list of dictionaries
@@ -1189,45 +1207,58 @@ def verify_student_details():
         # Show the page with filled details
         return render_template("verify_student_details.html", details=student_details_row[0])
 
-@app.route("/fill_form", methods=["GET", "POST"])
+@app.route("/fill_form/<int:application_id>/<int:step>", methods=["GET", "POST"])
 @login_required
-def fill_form():
+def fill_form(application_id, step):
     # Safety fix    
     # If user has not verified details
     if session.get("verified_details") == None:
         flash("Kindly confirm details by checking the checkbox", "warning")
         return redirect("/verify_student_details")
         
-    # If not selected any forms, first go and select
-    if not session.get("selected_forms"):
-        flash("Please select atleast one form to submit", "danger")
-        return redirect(url_for("sodeca_forms"))
-
     user_id = session["user_id"]
-    selected_forms = session["selected_forms"]
-    current_form_index = session["current_form_index"]
-    total_count = len(selected_forms)
+    application = db.execute(
+        "SELECT id FROM applications WHERE id = ? AND user_id = ?",
+        application_id, user_id
+    )
+    if not application:
+        abort(404)
+
+    form_count = db.execute(
+        "SELECT COUNT(*) AS total_count FROM application_forms WHERE application_id = ?",
+        application_id
+    )[0]["total_count"]
+    total_count = form_count
+    current_form_index = step
+    session["current_form_index"] = step
 
     print(f"{current_form_index} and {total_count}")
 
     # If all forms are completed
-    if current_form_index >= len(selected_forms):
+    if step >= total_count:
 
         print("I am about to pop out session hahaha!")
         # Clean up the session
         session.pop("selected_forms", None)
         session.pop("current_form_index", None)
-        session.pop("academic_session")
-        session.pop("academic_term")
-        session.pop("student_details")
+        session.pop("academic_session", None)
+        session.pop("academic_term", None)
+        session.pop("student_details", None)
 
         session["finished_all_forms"] = True
 
         flash("Submission successfull! Kindly check your submissions on your submissions page", "success")
         return redirect(url_for("sodeca_home"))
 
-    # current_form_index is the key in dict "selected_forms" defined in the start
-    current_form = selected_forms[current_form_index]
+    current_form_row = db.execute("""
+        SELECT form_name
+        FROM application_forms
+        WHERE application_id = ? AND position = ?
+    """, application_id, step)
+    if not current_form_row:
+        abort(404)
+
+    current_form = current_form_row[0]["form_name"]
     form_to_show = FORM_DEFINITIONS[current_form]
 
     if request.method == "POST":
@@ -1237,12 +1268,12 @@ def fill_form():
             print("Received JSON:", data)
             if data.get('skip') is True:
                 # Increment index stored in session
-                session['current_form_index'] += 1
+                session['current_form_index'] = step + 1
                 
                 # Send back redirect URL for the GET request
                 return jsonify({
                     "success": True,
-                    "redirect_url": url_for('fill_form')  # Triggers GET /fill_form
+                    "redirect_url": url_for('fill_form', application_id=application_id, step=step + 1)
                 }), 200
 
         # Initialise dict for text and radio inputs
@@ -1347,7 +1378,7 @@ def fill_form():
                 # TODO: Error Handling
 
             # If any required input is missing
-            if field_required and not form_inputs[field_name]:
+            if field_required and not form_inputs.get(field_name):
                 # flash error
                 flash(f"Submission Failed: {field_title} is required!", "danger")
                 return redirect(request.url)

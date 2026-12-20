@@ -25,7 +25,7 @@
 </head>
 
 <body>
-    {% if request.path != '/fill_form' %}
+    {% if not request.path.startswith('/fill_form') %}
     <header class="sticky-top">
         <!-- Changed navbar-light bg-white to navbar-dark to ensure proper contrast against the dark red background -->
         <nav class="navbar navbar-expand-lg navbar-dark head">
@@ -145,7 +145,7 @@
         {% block main %}{% endblock %}
     </main>
 
-    {% if request.path != '/fill_form' %}
+    {% if not request.path.startswith('/fill_form') %}
     <!-- Scroll to Top Button -->
     <button id="scrollTopBtn" class="btn rounded-circle shadow" title="Go to top">
         <i class="bi bi-arrow-up"></i>
