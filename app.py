@@ -265,7 +265,7 @@ db.execute("""
 
 # Draft application table
 db.execute("""
-    CREATE TABLE applications (
+    CREATE TABLE IF NOT EXISTS applications (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id     INTEGER NOT NULL,
         status      TEXT    NOT NULL DEFAULT 'draft'
@@ -276,7 +276,7 @@ db.execute("""
         created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
         submitted_at TEXT,
-        FOREIGN KEY (user_id) REFERENCES users(id)
+        FOREIGN KEY (user_id) REFERENCES users(user_id)
     )
 """)
 # Draft form table
@@ -284,8 +284,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS application_forms (
         application_id INTEGER NOT NULL,
         form_name      TEXT    NOT NULL,
         position       INTEGER NOT NULL,   -- 0-based step number
-        PRIMARY KEY (application_id, form_name),
-        UNIQUE (application_id, position),
+        PRIMARY KEY (application_id, form_name, position),
         FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
     )"""
 )
