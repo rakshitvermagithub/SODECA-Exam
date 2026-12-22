@@ -6,12 +6,87 @@
 
 {% block css %}
 <style>
+    :root {
+        --admin-navy: #1e293b;
+        --admin-navy-light: #334155;
+        --admin-accent: #0385c7;
+        --admin-border: #e2e8f0;
+        --admin-bg-light: #f8fafc;
+        --admin-text-dark: #0f172a;
+        --admin-text-muted: #64748b;
+    }
+
     .page-wrapper {
         min-height: calc(100vh - 140px); /* Adjust 140px based on header + footer height */
-        background-color: #f0f2f5;
+        background-color: #f1f5f9;
         padding-top: 2rem;
         padding-bottom: 2rem;
     }
+
+    .form-title-admin {
+        font-weight: 700;
+        color: var(--admin-navy);
+        letter-spacing: -0.025em;
+        text-transform: uppercase;
+        font-size: 1.75rem;
+    }
+
+    .card-dashboard {
+        border: 1px solid var(--admin-border);
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+        border-radius: 0.5rem;
+        background: white;
+        overflow: hidden;
+    }
+
+    .view-toggle-bar {
+        background-color: var(--admin-bg-light);
+        border-bottom: 1px solid var(--admin-border);
+        padding: 1rem 1.5rem;
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+    }
+
+    .btn-view-toggle {
+        font-size: 0.9rem;
+        font-weight: 600;
+        border-radius: 0.375rem;
+        padding: 0.55rem 1.1rem;
+        border: 1px solid var(--admin-border);
+        background: white;
+        color: var(--admin-navy-light);
+        transition: all 0.15s;
+    }
+
+    .btn-view-toggle:hover {
+        border-color: var(--admin-navy);
+        color: var(--admin-navy);
+    }
+
+    .btn-view-toggle.active {
+        background-color: var(--admin-navy);
+        border-color: var(--admin-navy);
+        color: white;
+    }
+
+    .btn-admin {
+        background-color: var(--admin-accent);
+        color: white;
+        font-weight: 500;
+        border: none;
+    }
+
+    .btn-admin:hover {
+        background-color: #0369a1;
+        color: white;
+        box-shadow: 0 5px 15px rgba(2, 132, 199, 0.3);
+    }
+
+    .table-admin td {
+        vertical-align: middle;
+    }
+
     hr.rounded {
       margin: 0;
       border: none;
@@ -28,56 +103,72 @@
 {% include "message.html" %}
 <link rel="stylesheet" href="/static/dataTable.css">
 <div class="page-wrapper">
-    <div class="container text-center">
-        <h2 style="font-weight: 700">Student Data Directory</h2>
-        <div class="d-flex justify-content-center">
-            <hr class="rounded"/>
+    <div class="container">
+        <h2 class="text-center mb-4 form-title-admin">Student Data Directory</h2>
+
+        <div class="card-dashboard">
+            <div class="view-toggle-bar">
+                <button type="button" class="btn btn-view-toggle active" data-bs-toggle="modal"
+                    data-bs-target="#add_email">
+                    <i class="bi bi-person-plus-fill me-1"></i> Add Email
+                </button>
+                <button type="button" class="btn btn-view-toggle" data-bs-toggle="modal"
+                    data-bs-target="#upload_file">
+                    <i class="bi bi-file-earmark-arrow-up-fill me-1"></i> Upload Excel
+                </button>
+                <div class="dropdown ms-auto">
+                    <button type="button" class="btn btn-admin dropdown-toggle" data-bs-toggle="dropdown">
+                        <i class="bi bi-download me-1"></i> Download
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li id="excel-download"><a class="dropdown-item" href="/download/excel_stu_dir">Excel</a></li>
+                        <li id="csv-download"><a class="dropdown-item" href="/download/csv_stu_dir">CSV</a></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="card-body p-4">
+                <script src="/static/dataTables.js"></script>
+                <script src="/static/dataTables.bootstrap5.js"></script>
+                <div class="table-responsive">
+                    <table id="student_directory1" class="display border text-center align-middle dt-head-center table-admin">
+                        <thead class="text-white" style="background-color: var(--admin-navy);">
+                            <tr>
+                                <th scope="col">Email</th>
+                                <th scope="col">Name</th>
+                                <th scope="col">Roll No.</th>
+                                <th scope="col">Branch</th>
+                                <th scope="col">Semester</th>
+                                <th scope="col">Section</th>
+                                <th scope="col">Batch Counselor</th>
+                                <th scope="col">Delete</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for value in student_list %}
+                            <tr>
+                                <td>{% if value["email"] %}{{ value["email"] }}{% else %}To be updated{% endif %}</td>
+                                {% for val in (value["val"] or [None]) %}
+                                <td>{% if value["val"] %}{{ val["student_name"] }}{% else %}To be updated{% endif %}</td>
+                                <td>{% if value["val"] %}{{ val["university_roll_no"] }}{% else %}To be updated{% endif %}</td>
+                                <td>{% if value["val"] %}{{ val["branch"] }}{% else %}To be updated{% endif %}</td>
+                                <td>{% if value["val"] %}{{ val["semester"] }}{% else %}To be updated{% endif %}</td>
+                                <td>{% if value["val"] %}{{ val["section"] }}{% else %}To be updated{% endif %}</td>
+                                <td>{% if value["val"] %}{{ val["batch_counselor"] }}{% else %}To be updated{% endif %}</td>
+                                <td><a href="#" data-bs-toggle="modal" data-bs-target="#deleteUser"
+                                    data-roll-id="{{val['university_roll_no']}}"
+                                    data-stu-name="{{val['student_name']}}"
+                                    data-stu-email="{{value['email']}}"
+                                    style="text-decoration: none; color: black;">
+                                    <i class="fa-solid fa-trash-can"></i>
+                                </a></td>
+                                {% endfor %}
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
-    </div>
-    <div class="container d-flex justify-content-center">
-        <button type="button" class="btn btn-success mt-2" data-bs-toggle="modal"
-            data-bs-target="#add_email" style="width: 117px;"><i
-                class="fa-solid fa-add mt-1"></i>Add Email</button>
-    </div>
-    <div class="container d-flex justify-content-center">
-        <script src="/static/dataTables.js"></script>
-        <script src="/static/dataTables.bootstrap5.js"></script>
-        <table class="table table-hover nowrap display" id="student_directory1">
-        <thead class="table-dark">
-            <tr>
-                <th>Email</th>
-                <th>Name</th>
-                <th>Roll No.</th>
-                <th>Branch</th>
-                <th>Semester</th>
-                <th>Section</th>
-                <th>Batch Counselor</th>
-                <th>Delete</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for value in student_list %}
-            <tr>
-                <td>{% if value["email"] %}{{ value["email"] }}{% else %}To be updated{% endif %}</td>
-                {% for val in (value["val"] or [None]) %}
-                <td>{% if value["val"] %}{{ val["student_name"] }}{% else %}To be updated{% endif %}</td>
-                <td>{% if value["val"] %}{{ val["university_roll_no"] }}{% else %}To be updated{% endif %}</td>
-                <td>{% if value["val"] %}{{ val["branch"] }}{% else %}To be updated{% endif %}</td>
-                <td>{% if value["val"] %}{{ val["semester"] }}{% else %}To be updated{% endif %}</td>
-                <td>{% if value["val"] %}{{ val["section"] }}{% else %}To be updated{% endif %}</td>
-                <td>{% if value["val"] %}{{ val["batch_counselor"] }}{% else %}To be updated{% endif %}</td>
-                <td><a href = "#" data-bs-toggle="modal" data-bs-target="#deleteUser" 
-                    data-roll-id = "{{val['university_roll_no']}}" 
-                    data-stu-name = "{{val['student_name']}}" 
-                    data-stu-email = "{{value['email']}}" 
-                    style = "text-decoration: none; color: black;">
-                    <i class="fa-solid fa-trash-can"></i>
-                </a></td>
-                {% endfor %}
-            </tr>
-            {% endfor %}
-        </tbody>
-      </table>
     </div>
     <form action="/student_management_page" method="POST" enctype="multipart/form-data">
         <div class="modal fade" id="upload_file" tabindex="-1">
@@ -166,23 +257,13 @@
         </div>
     </div>
     <!-- Delete Model Ends -->
-    <div class="d-flex justify-content-center mb-3 mt-3">
-        <div class="dropdown">
-            <!-- <i class = "fa-solid fa-file-arrow-down dropdown-toggle" data-bs-toggle="dropdown"></i> -->
-            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#upload_file">Upload Excel
-                File</button>
-            <button class="btn btn-success dropdown-toggle" data-bs-toggle="dropdown">Download</button>
-            <ul class="dropdown-menu">
-                <li id="excel-download"><a class="dropdown-item" href="/download/excel_stu_dir">Excel</a></li>
-                <li id="csv-download"><a class="dropdown-item" href="/download/csv_stu_dir">CSV</a>
-                </li>
-            </ul>
-        </div>
-    </div>
 </div>
 <script>
     new DataTable('#student_directory1',{
-        paging: false,
+        paging: true,
+        pageLength: 4,
+        info: true,
+        scrollX: true,
         scrollY: '360px',
         scrollCollapse: true
     });

@@ -5,7 +5,7 @@ from cs50 import SQL
 from collections import defaultdict
 
 from backend.downloadData import download_bp
-from forms.definitions import FORM_DEFINITIONS, event_nature_options
+from forms.definitions import FORM_DEFINITIONS, event_nature_options, form_name_list, form_title, form_dict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 import uuid
@@ -35,6 +35,10 @@ import sys
 import pandas as pd
 import json
 import zipfile
+
+# Drive helpers
+from services.drive_client import build_drive_service, DriveAuthError
+from services.drive_folders import get_or_create_folder, sync_structure
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -102,6 +106,7 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
+REQUIRED_SCOPE = 'https://www.googleapis.com/auth/drive.files'
 def drive_auth_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -145,9 +150,6 @@ def allowed_file(filename):
     """Checks if the file extension is allowed."""
     return '.' in filename and \
            filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
-
-# List of technical names of forms defined(SQL Names)
-form_name_list = list(FORM_DEFINITIONS.keys())
 
 # Create tables for all the forms in FORM_DEFINITIONS
 for form in form_name_list:
@@ -195,20 +197,6 @@ for form in form_name_list:
             CHECK (status IN ('pending', 'accepted', 'rejected'))
             )"""
         )
-
-# List of title names of forms defined
-form_title = []
-form_values = []
-form_label = []
-for form in FORM_DEFINITIONS:
-
-    query = f"SELECT * FROM {form}"
-    form_values.append(db.execute(query))
-    form_title.append(FORM_DEFINITIONS[form]["title"])
-
-# form name and title dictionary
-form_dict = dict(zip(form_name_list, form_title))
-
 # Initialise table to store user login details
 db.execute("""
     CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -275,6 +263,43 @@ db.execute("""
     )
 """)
 
+# Draft application table
+db.execute("""
+    CREATE TABLE IF NOT EXISTS applications (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id     INTEGER NOT NULL,
+        status      TEXT    NOT NULL DEFAULT 'draft'
+                            CHECK (status IN ('draft', 'submitted')),
+        last_step   INTEGER NOT NULL DEFAULT 0,
+        academic_session TEXT    NOT NULL,
+        academic_term    TEXT    NOT NULL,
+        created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        submitted_at TEXT,
+        FOREIGN KEY (user_id) REFERENCES users(user_id)
+    )
+""")
+# Draft form table
+db.execute("""CREATE TABLE IF NOT EXISTS application_forms (
+        application_id INTEGER NOT NULL,
+        form_name      TEXT    NOT NULL,
+        position       INTEGER NOT NULL,   -- 0-based step number
+        PRIMARY KEY (application_id, form_name, position),
+        FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
+    )"""
+)
+# Draft form data table
+db.execute("""CREATE TABLE IF NOT EXISTS application_forms_data (
+        application_id INTEGER NOT NULL,
+        form_name      TEXT    NOT NULL,
+        data           TEXT    NOT NULL DEFAULT '{}' CHECK (json_valid(data)),
+        completed      INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+        updated_at     TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (application_id, form_name),
+        FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE
+    )"""
+)
+
 # Dictionary containing folder names of different semesters
 semester_dict = {"1": "I Semester", "2": "II Semester", "3": "III Semester",
              "4": "IV Semester", "5": "V Semester", "6": "VI Semester",
@@ -305,58 +330,6 @@ demoUsers = [
 #     sql = f"""INSERT INTO users (email, hash_password, role) 
 # VALUES ('{user["email"]}', '{hashed_pw}', '{user["role"]}');"""
 #     db.execute(sql)
-
-def get_or_create_folder(service, folder_name, parent_id=None):
-    """
-    Searches for a specific folder inside a parent folder.
-    If it exists, returns its ID. If not, creates it and returns the new ID.
-    """
-    try:
-        # 1. Search Query: Find folders with this specific name inside the parent
-        query_parts = [
-                    "mimeType = 'application/vnd.google-apps.folder'",
-                    f"name = '{folder_name}'",
-                    "trashed = false"
-                ]
-                
-        if parent_id:
-            query_parts.append(f"'{parent_id}' in parents")
-        
-        query = " and ".join(query_parts)    
-
-        results = service.files().list(
-            q=query, 
-            spaces='drive', 
-            fields='files(id, name)'
-        ).execute()
-        
-        files = results.get('files', [])
-
-        if files:
-            # Found it! Return the existing ID
-            print(f"Found existing folder: {folder_name} ({files[0]['id']})")
-            flash(f"Found existing folder: {folder_name}")
-            return files[0]['id']
-        else:
-            # Not found. Create it!
-            file_metadata = {
-                'name': folder_name,
-                'mimeType': 'application/vnd.google-apps.folder',
-            }
-
-            if parent_id:
-                file_metadata['parents'] = [parent_id]
-
-            folder = service.files().create(
-                body=file_metadata, 
-                fields='id'
-            ).execute()
-            print(f"Created new folder: {folder_name} ({folder.get('id')})")
-            return folder.get('id')
-
-    except Exception as e:
-        print(f"Error in get_or_create_folder: {e}")
-        return None
 
 # Returns if user is student, faculty or admin
 def role(user_id):
@@ -942,21 +915,33 @@ def authorize_drive():
 @app.route('/auth/google/drive_callback')
 @login_required
 def drive_callback():
-    """Handles the callback for the faculty DRIVE authorization flow."""
+    next_url = session.pop('drive_auth_redirect_target', None)
+    if not is_safe_url(next_url):
+        next_url = url_for('faculty_dashboard')
+
     try:
-        # 1. Fetch the token from Google.
+        # Fetch the token from Google.
         token = google_drive_client.authorize_access_token()
-
-        # 2. Explicitly save the token into our own custom session key.
-        session['drive_auth_token'] = token
-        flash("Google Drive has been successfully authorized.", "success")
     except Exception as e:
-        flash(f"Drive authorization failed: {e}", "danger")
-    
-    # 3. Retrieve the stashed URL (and remove it from session so it doesn't linger)
-    # If the key is missing for some reason, fallback to 'faculty_dashboard'
-    next_url = session.pop('drive_auth_redirect_target', url_for('faculty_dashboard'))
+        app.logger.exception("Drive token exchange failed")
+        flash("Drive authorization failed. Please try again.", "danger")
+        return redirect(next_url)
 
+    scope = token.get('scope', '')
+    # granted = scope.split() if isinstance(scope, str) else list(scope)
+    # if REQUIRED_SCOPE not in granted:
+    #     flash("Drive permission was not granted. Please allow access to continue.", "warning")
+    #     return redirect(next_url)
+    
+    old = session.get('drive_auth_token') or {}
+    session['drive_auth_token'] = {
+        'access_token': token['access_token'],
+        'refresh_token': token.get('refresh_token') or old.get('refresh_token'),
+        'scope': scope,
+        'expires_at': token.get('expires_at'),
+    }
+
+    flash("Google Drive has been successfully authorized.", "success")
     return redirect(next_url)
 
 @app.route("/logout")
@@ -1177,15 +1162,33 @@ def verify_student_details():
 
         academic_session_row = db.execute("SELECT academic_session, academic_term FROM drive_settings")
         if not academic_session_row:
-            print("System for this acadmeic session and term not configured, please contact admin")
-            flash("System for this acadmeic session and term not configured, please contact admin", "danger")
+            print("System for this academic session and term not configured, please contact admin")
+            flash("System for this academic session and term not configured, please contact admin", "danger")
             return redirect(url_for('sodeca_forms'))
         
         session["academic_session"] = academic_session_row[0].get("academic_session")
         session["academic_term"] = academic_session_row[0].get("academic_term")
 
         print(f"Verified: {verified_details}")
-        return redirect(url_for('fill_form'))
+
+        selected_forms = session["selected_forms"]
+        application_id = db.execute("""
+            INSERT INTO applications (user_id, academic_session, academic_term)
+            VALUES (?, ?, ?)
+        """, session["user_id"], session["academic_session"], session["academic_term"])
+
+        for position, form_name in enumerate(selected_forms):
+            db.execute("""
+                INSERT INTO application_forms (application_id, form_name, position)
+                VALUES (?, ?, ?)
+            """, application_id, form_name, position)
+
+            db.execute("""
+                INSERT INTO application_forms_data (application_id, form_name)
+                VALUES (?, ?)
+            """, application_id, form_name)
+
+        return redirect(url_for('fill_form', application_id=application_id, step=0))
     else:
         # Get student details if already present
         # Variable stores a list of dictionaries
@@ -1203,45 +1206,58 @@ def verify_student_details():
         # Show the page with filled details
         return render_template("verify_student_details.html", details=student_details_row[0])
 
-@app.route("/fill_form", methods=["GET", "POST"])
+@app.route("/fill_form/<int:application_id>/<int:step>", methods=["GET", "POST"])
 @login_required
-def fill_form():
+def fill_form(application_id, step):
     # Safety fix    
     # If user has not verified details
     if session.get("verified_details") == None:
         flash("Kindly confirm details by checking the checkbox", "warning")
         return redirect("/verify_student_details")
         
-    # If not selected any forms, first go and select
-    if not session.get("selected_forms"):
-        flash("Please select atleast one form to submit", "danger")
-        return redirect(url_for("sodeca_forms"))
-
     user_id = session["user_id"]
-    selected_forms = session["selected_forms"]
-    current_form_index = session["current_form_index"]
-    total_count = len(selected_forms)
+    application = db.execute(
+        "SELECT id FROM applications WHERE id = ? AND user_id = ?",
+        application_id, user_id
+    )
+    if not application:
+        abort(404)
+
+    form_count = db.execute(
+        "SELECT COUNT(*) AS total_count FROM application_forms WHERE application_id = ?",
+        application_id
+    )[0]["total_count"]
+    total_count = form_count
+    current_form_index = step
+    session["current_form_index"] = step
 
     print(f"{current_form_index} and {total_count}")
 
     # If all forms are completed
-    if current_form_index >= len(selected_forms):
+    if step >= total_count:
 
         print("I am about to pop out session hahaha!")
         # Clean up the session
         session.pop("selected_forms", None)
         session.pop("current_form_index", None)
-        session.pop("academic_session")
-        session.pop("academic_term")
-        session.pop("student_details")
+        session.pop("academic_session", None)
+        session.pop("academic_term", None)
+        session.pop("student_details", None)
 
         session["finished_all_forms"] = True
 
         flash("Submission successfull! Kindly check your submissions on your submissions page", "success")
         return redirect(url_for("sodeca_home"))
 
-    # current_form_index is the key in dict "selected_forms" defined in the start
-    current_form = selected_forms[current_form_index]
+    current_form_row = db.execute("""
+        SELECT form_name
+        FROM application_forms
+        WHERE application_id = ? AND position = ?
+    """, application_id, step)
+    if not current_form_row:
+        abort(404)
+
+    current_form = current_form_row[0]["form_name"]
     form_to_show = FORM_DEFINITIONS[current_form]
 
     if request.method == "POST":
@@ -1251,12 +1267,12 @@ def fill_form():
             print("Received JSON:", data)
             if data.get('skip') is True:
                 # Increment index stored in session
-                session['current_form_index'] += 1
+                session['current_form_index'] = step + 1
                 
                 # Send back redirect URL for the GET request
                 return jsonify({
                     "success": True,
-                    "redirect_url": url_for('fill_form')  # Triggers GET /fill_form
+                    "redirect_url": url_for('fill_form', application_id=application_id, step=step + 1)
                 }), 200
 
         # Initialise dict for text and radio inputs
@@ -1361,7 +1377,7 @@ def fill_form():
                 # TODO: Error Handling
 
             # If any required input is missing
-            if field_required and not form_inputs[field_name]:
+            if field_required and not form_inputs.get(field_name):
                 # flash error
                 flash(f"Submission Failed: {field_title} is required!", "danger")
                 return redirect(request.url)
@@ -3159,240 +3175,106 @@ def update_batch_structure():
             pass
 
     return redirect(url_for("batch_management"))
-    
-@app.route('/update_drive_settings', methods=["POST"])
+
+@app.route("/fetch_batch_structure", methods=["POST"])
 @login_required
-@drive_auth_required
-def update_drive_settings():
+def fetch_batch_structure():
     user_role = session.get("user_role")
     if user_role != "admin" and user_role != "coordinator":
         abort(404)
 
-    # 1. Check if we have the drive token
-    token = session.get('drive_auth_token')
-    if not token:
-        flash("Please authorize google drive", "warning")
-        return redirect(url_for("batch_management"))
+    # Get batch structure using student details table
+    section_list = db.execute("SELECT DISTINCT semester, branch, section FROM student_details")
 
-    try:
-        # Build the Drive Service using the token
-        creds = Credentials(
-            token=token.get('access_token'),
-            refresh_token=token.get('refresh_token'),
-            token_uri=app.config.get('GOOGLE_TOKEN_URI', 'https://oauth2.googleapis.com/token'),
-            client_id=app.config['DRIVE_CLIENT_ID'],
-            client_secret=app.config['DRIVE_CLIENT_SECRET'],
-            scopes=token.get('scope', [])
-        )
-        
-        service = build('drive', 'v3', credentials=creds)
-    except Exception as e:
-        print(f"Error building drive service: {e}")
-        flash("Google drive error", "danger")
-        return redirect(url_for("batch_management"))
+    # Create list of unique semester and branch from the batch_of_students
+    sem_list = sorted(set(section['semester'] for section in section_list))
+    branch_list = sorted(set(section['branch'] for section in section_list))
 
-    academic_session = request.form.get("academic_session")
-    academic_term = request.form.get("academic_term")
-    folder_name = request.form.get("folder_name")
+    return {"sem_list": sem_list, "branch_list": branch_list, "section_list": section_list}
 
-    # Check if request has the master folder link
-    master_folder_link = request.form.get("master_folder_link")
-    if master_folder_link:
-        master_folder_id = get_folder_id(master_folder_link)
-        if not master_folder_id:
-            flash("Please provide a valid Google Drive folder link.", "danger")
-            return redirect(url_for("batch_management"))
-    else:
-        # Create a new master folder or just return the existing folder's id
-        master_folder_id = get_or_create_folder(service, folder_name)
-        if (master_folder_id):
-            master_folder_link = f"https://drive.google.com/drive/folders/{master_folder_id}"
-        else:
-            flash("Error: Creating/Updating Master drive folder", "danger")
-            return redirect(url_for("batch_management"))
-
-    # Create folders named participations and achievement
-    participation_folder_id = get_or_create_folder(service, "participation", master_folder_id)
-    if (participation_folder_id):
-        participation_folder_link = f"https://drive.google.com/drive/folders/{participation_folder_id}"
-    else:
-        flash("Error: Creating participation drive folder, please create again", "danger")
-        return redirect(url_for("batch_management"))
-    achievement_folder_id = get_or_create_folder(service, "achievement", master_folder_id)
-    if (achievement_folder_id):
-        achievement_folder_link = f"https://drive.google.com/drive/folders/{achievement_folder_id}"
-    else:
-        flash("Error: Creating achievement drive folder, please create again", "danger")
-        return redirect(url_for("batch_management"))
-
-    try: 
-        db.execute("""
-                INSERT INTO drive_settings (id, academic_session, academic_term, master_folder_link, master_folder_id, 
-                participation_folder_link, participation_folder_id, achievement_folder_link, achievement_folder_id, updated_on) 
-                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+5 hours', '+30 minutes')) 
-                ON CONFLICT (id) DO UPDATE SET
-                    academic_session = excluded.academic_session,
-                    academic_term = excluded.academic_term,
-                    master_folder_link = excluded.master_folder_link,
-                    master_folder_id = excluded.master_folder_id,
-                    participation_folder_link = excluded.participation_folder_link,
-                    participation_folder_id = excluded.participation_folder_id,
-                    achievement_folder_link = excluded.achievement_folder_link,
-                    achievement_folder_id = excluded.achievement_folder_id,
-                    updated_on = datetime('now', '+5 hours', '+30 minutes')
-            """, academic_session, academic_term, master_folder_link, master_folder_id, 
-            participation_folder_link, participation_folder_id, achievement_folder_link, achievement_folder_id)
-        print("System settings and Master folder updated")
-        flash("System settings and Master folder updated!", "success")
-
-    except Exception as e:
-        print(f"db erorr: {e}")        
-        flash(f"Database error: {e}", "danger")
-
-    return redirect(url_for("batch_management"))
-
-@app.route('/create_drive_structure', methods=["POST"])
+@app.route('/sync_drive_structure', methods=["POST"])
 @login_required
 @drive_auth_required 
-def create_drive_structure():
+def sync_drive_structure():
     user_role = session.get("user_role")
     if user_role != "admin" and user_role != "coordinator":
         abort(404)
 
-    # 1. Check if we have the token from Step 1
-    token = session.get('drive_auth_token')
-    if not token:
-        flash("Please authorize Google Drive first.", "warning")
-        return redirect(url_for('batch_management'))
-    
-    sys_config_dict = db.execute("SELECT master_folder_id FROM drive_settings WHERE id=1")
-    if sys_config_dict:
-        sys_config = sys_config_dict[0]
-        master_folder_id = sys_config["master_folder_id"]
-        if not master_folder_id:
-            flash("Kindly create a drive master folder before updating the structure", "warning")
-            return redirect(url_for("batch_management"))
+    # Master folder creation
+    curr_sys = db.execute("SELECT academic_session, academic_term, master_folder_name FROM drive_settings WHERE id=1")
+    if not curr_sys or not curr_sys[0]['master_folder_name']:
+        flash("Please create the master folder before syncing with Google Drive.", "warning")
+        return redirect(url_for("batch_management"))
 
-    curr_academic_session = ""
-    curr_academic_term = ""
-    curr_settings_row = db.execute("SELECT academic_session, academic_term FROM drive_settings")
-    if (curr_settings_row):
-        curr_settings = curr_settings_row[0]
-        curr_academic_session = curr_settings['academic_session']
-        curr_academic_term = curr_settings['academic_term']
-    else:
-        flash("Please update the drive master folder, before updating batch structure", "warning")
-        return redirect("batch_management")
-
-    # Get drive structure inputs
-    raw_batch_structure = request.form.get("structure_json")
-    # Guard against None or empty string before parsing
-    if not raw_batch_structure:
-        return "Missing structure configuration payload", 400
-    try:
-        batch_structure = json.loads(raw_batch_structure)
-    except (json.JSONDecodeError, TypeError):
-        return "Malformed configuration layout JSON received", 400
+    master_folder_name = curr_sys[0]['master_folder_name']
 
     try:
-        # 1. Build the Drive Service using the token
-        # We assume the token in session has what we need
-        creds = Credentials(
-            token=token.get('access_token'),
-            refresh_token=token.get('refresh_token'),
-            token_uri=app.config.get('GOOGLE_TOKEN_URI', 'https://oauth2.googleapis.com/token'),
-            client_id=app.config['DRIVE_CLIENT_ID'],
-            client_secret=app.config['DRIVE_CLIENT_SECRET'],
-            scopes=token.get('scope', [])
+        service = build_drive_service()
+    except DriveAuthError as e:
+        flash(str(e), "warning")
+        return redirect(url_for("batch_management"))
+
+    drive_master_folder_id = get_or_create_folder(service, master_folder_name, "root")
+    drive_master_folder_link = f"https://drive.google.com/drive/folders/{drive_master_folder_id}"
+
+    try:
+        db.execute(
+            "UPDATE drive_settings SET master_folder_id = ?, master_folder_link = ? WHERE id=1",
+            drive_master_folder_id, drive_master_folder_link
         )
-        
-        service = build('drive', 'v3', credentials=creds)
     except Exception as e:
-        flash (f"Google Drive Service Error: {e}", "danger")
-        print(e)
-        return redirect("batch_management.html")
-    
+        print(f"Database error while updating master folder ID and link: {e}")
+        flash("Database error syncing drive master folder", "danger")
+        return redirect(url_for("batch_management"))
+
+    # Fetch batch structure from the database
+    academic_session = curr_sys[0]['academic_session']
+    academic_term = curr_sys[0]['academic_term']
+    rows = db.execute(
+        "SELECT sem, branch, section FROM batch_structure WHERE academic_session = ? AND academic_term = ?",
+        academic_session, academic_term
+    )
+
+    if not rows:
+        flash("No batch structure found to sync with Google Drive. Please save the batch structure before syncing with Google Drive", "warning")
+        return redirect(url_for("batch_management"))
+
     try:
-        # 1. Open the transaction manually
-        db.execute("BEGIN TRANSACTION")
-
-        # 2. Track what we insert so we don't clear the structure table prematurely
-        structures_to_insert = []
-        sem_list = set()
-        branch_list = set()
-
-        db.execute("DELETE FROM drive_folder_map")
-        
-        for batch in batch_structure:
-            sem = batch["sem"]
-            sem_folder_id = get_or_create_folder(service, sem, master_folder_id)
-            
-            if sem_folder_id:
-                branch = batch["branch"]
-                branch_folder_id = get_or_create_folder(service, branch, sem_folder_id)
-
-                if branch_folder_id:
-                    section_list = [s.strip() for s in batch["section"].split(',') if s.strip()]
-                    
-                    for section in section_list:
-                        section_folder_id = get_or_create_folder(service, section, branch_folder_id)
-
-                        if section_folder_id:
-                            structures_to_insert.append((sem, branch, section))
-                            sem_list.add(sem)
-                            branch_list.add(branch)
-
-                            for form_name, form_title in form_dict.items():
-                                form_folder_id = get_or_create_folder(service, form_title, section_folder_id)
-
-                                if form_folder_id:
-                                    folder_map_id = f"{sem}_{branch}_{section}_{form_name}"
-
-                                    db.execute("""
-                                            INSERT INTO drive_folder_map (id, drive_folder_id, semester, branch, section, form_name) 
-                                            VALUES (?, ?, ?, ?, ?, ?) 
-                                        """, folder_map_id, form_folder_id, sem, branch, section, form_name)
-
-        # 3. Apply the layout changes at the very end
-        if structures_to_insert:
-            db.execute("""
-                DELETE FROM batch_structure WHERE academic_session = ? AND academic_term = ?
-            """, curr_academic_session, curr_academic_term)
-            # However, because we are inside a single transaction, looping individual executions is incredibly fast!
-            for item in structures_to_insert:
-                db.execute("""
-                    INSERT INTO batch_structure (sem, branch, section, academic_session, academic_term)
-                    VALUES (?, ?, ?, ?, ?)
-                """, item[0], item[1], item[2], curr_academic_session, curr_academic_term)
-
-        if sem_list and branch_list:
-            db.execute("DELETE FROM batch_structure_summary")
-            sem_list_str = ",".join(str(s) for s in sorted(sem_list))
-            branch_list_str = ",".join(sorted(branch_list))
-
-            db.execute("""
-                    INSERT INTO batch_structure_summary (id, sem_list, branch_list, updated_on)
-                    VALUES (1, ?, ?, datetime('now', '+5 hours', '+30 minutes'))
-                    ON CONFLICT (id) DO UPDATE SET
-                        sem_list = excluded.sem_list,
-                        branch_list = excluded.branch_list,
-                        updated_on = excluded.updated_on
-                """, sem_list_str, branch_list_str)
-
-        # 4. Commit everything if loops completed flawlessly
-        db.execute("COMMIT")
-        flash("Drive structure sync complete!", "success")
-
+        # Sync the structure with Google Drive
+        result = sync_structure(service, rows, drive_master_folder_id, form_dict)
     except Exception as e:
-        # Roll back all changes instantly if an unhandled error/crash happens inside the transaction
-        print(f"Structure creation failed: {e}")
-        flash(f"An error occurred: {e}", "danger")
-        try:
-            db.execute("ROLLBACK")
-        except Exception:
-            pass
+        print(f"Error syncing structure with Google Drive: {e}")
+        flash("Error syncing structure with Google Drive", "danger")
+        return redirect(url_for("batch_management"))
 
-    return redirect(url_for('super_admin'))
+    try:
+        for folder in result["forms"].values():
+            folder_map_id = (
+                f"{folder['sem']}_{folder['branch']}_"
+                f"{folder['section']}_{folder['form_name']}"
+            )
+            db.execute("""
+                INSERT INTO drive_folder_map
+                    (id, drive_folder_id, semester, branch, section, form_name)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    drive_folder_id = excluded.drive_folder_id,
+                    semester = excluded.semester,
+                    branch = excluded.branch,
+                    section = excluded.section,
+                    form_name = excluded.form_name
+            """,
+                folder_map_id, folder["id"], str(folder["sem"]),
+                folder["branch"], folder["section"], folder["form_name"]
+            )
+    except Exception as e:
+        print(f"Database error while saving form folder IDs: {e}")
+        flash("Database error saving form folder IDs", "danger")
+        return redirect(url_for("batch_management"))
+
+    new_count = sum(v["created"] for lvl in result.values() for v in lvl.values())
+    flash(f"Done. {new_count} new folders created.")
+    return redirect(url_for("batch_management"))
 
 @app.route("/visual_report", methods=["POST"])
 def visual_report():

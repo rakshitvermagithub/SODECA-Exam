@@ -51,6 +51,33 @@
         align-items: center;
     }
 
+    .section-heading {
+        margin: 0;
+        color: var(--admin-navy);
+        font-size: 1.1rem;
+        font-weight: 700;
+    }
+
+    .section-heading i {
+        color: var(--admin-accent);
+    }
+
+    .structure-actions {
+        border-top: 1px solid var(--admin-border);
+        padding-top: 1.25rem;
+    }
+
+    .batch-source-panel {
+        min-height: 220px;
+        border-color: var(--admin-border) !important;
+    }
+
+    @media (max-width: 991.98px) {
+        .batch-source-panel {
+            min-height: 0;
+        }
+    }
+
     .btn-admin {
         background-color: var(--admin-navy);
         color: white;
@@ -236,15 +263,18 @@
             <h3 class="form-title-admin">Batch Management</h3>
         </div>
 
-        <!-- ================= ROW 1: DRIVE BLOCK ================= -->
+        <!-- ================= SYSTEM SETTINGS ================= -->
         <div class="row g-4 drive-row-block mb-4">
             <div class="col-12">
                 <div class="card card-admin">
+                    <div class="card-header-admin">
+                        <h4 class="section-heading"><i class="bi bi-gear me-2"></i>System Settings</h4>
+                    </div>
                     <div class="card-body p-4">
                         {% set current_master_link = drive_settings.get("master_folder_link") if drive_settings else None %}
                         {% set academic_term = drive_settings.get("academic_term") if drive_settings else None %}
                         {% set academic_session = drive_settings.get("academic_session") if drive_settings else None %}
-                        
+
                         <form action="{{ url_for('update_system_settings') }}" method="post" id="driveSettingsForm">
                             <div class="row g-3 align-items-end">
                                 
@@ -274,45 +304,37 @@
                                     <label for="folder_name_preview" class="form-label fw-semibold small text-uppercase tracking-wider text-muted mb-2">Folder Name</label>
                                     <input type="text" class="form-control py-2 font-monospace bg-light" id="folder_name_preview" name="master_folder_name" readonly placeholder="Session Term">
                                 </div>
+                            </div>
 
-                                <!-- 4. + New Master Folder & Current Master Folder Buttons (Stacked) -->
-                                <div class="col-12 col-md-3">
-                                    <div class="d-flex flex-column gap-2">
-                                        <!-- Current Master Folder Link -->
-                                        {% if current_master_link %}
-                                        <a href="{{ current_master_link }}" target="_blank" class="w-100 text-decoration-none">
-                                            <button type="button" class="btn btn-outline-secondary w-100 py-2 d-flex align-items-center justify-content-center gap-2">
-                                                <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" alt="Drive" width="20" height="20">
-                                                Current Master Folder
-                                            </button>
-                                        </a>
-                                        {% else %}
-                                        <button type="button" class="btn btn-google-drive px-4 py-2 d-none" id="syncStructureBtn">
-                                            <svg class="google-drive-logo" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-                                                <path fill="#ffba00" d="M16.8 5h9.6L12.6 29.1H3L16.8 5Z"/>
-                                                <path fill="#0066da" d="M21.6 5h9.6L45 29.1h-9.6L21.6 5Z"/>
-                                                <path fill="#00ac47" d="M3 29.1h42L40.4 37H7.5L3 29.1Z"/>
-                                            </svg>
-                                            <span>Sync with Drive</span>
-                                        </button>
-                                        {% endif %}
-                                        <!-- New Master Folder Button -->
-                                        <button type="submit" class="btn btn-admin w-100 py-2 d-flex align-items-center justify-content-center gap-1">
-                                            <i class="bi bi-plus-lg"></i> New Master Folder
-                                        </button>
-                                    </div>
-                                </div>                            
+                            <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 mt-4 pt-3 border-top">
+                                {% if current_master_link %}
+                                <a href="{{ current_master_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-secondary d-inline-flex align-items-center justify-content-center gap-2">
+                                    <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" alt="" width="20" height="20">
+                                    Open Current Master Folder
+                                    <i class="bi bi-box-arrow-up-right small"></i>
+                                </a>
+                                {% else %}
+                                <span class="small text-muted">Create a master folder to organize this session's files.</span>
+                                {% endif %}
+                                <button type="submit" class="btn btn-admin px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2">
+                                    <i class="bi bi-folder-plus"></i> Create Master Folder
+                                </button>
                             </div>
                         </form>
-
                     </div>
                 </div>
             </div>
         </div>
 
+        <form id="sync_drive" action="/sync_drive_structure" method="post"></form>
+
         <!-- ================= MAIN STRUCTURE FORM ================= -->
         <form action="{{ url_for('update_batch_structure') }}" method="post" id="structureForm">
             <input type="hidden" name="structure_json" id="structureJsonInput">
+
+            <div class="mb-3">
+                <h4 class="section-heading"><i class="bi bi-diagram-3 me-2"></i>Batch Structure</h4>
+            </div>
 
             <!-- ================= ROW 2: BASE CONFIG BLOCK ================= -->
             <div class="row g-4 mb-4" id="structureCard">
@@ -322,8 +344,25 @@
 
                             <!-- Main Dynamic Matrices Layer -->
                             <div class="row g-4">
+                                <!-- Database-backed structure actions -->
+                                <div class="col-12 col-lg-3">
+                                    <div class="batch-source-panel h-100 d-flex flex-column align-items-center justify-content-center gap-2 p-3 border rounded bg-light-subtle text-center">
+                                        <div>
+                                            <h5 class="form-label mb-1">Fetch from student data</h5>
+                                        </div>
+                                        <div class="d-grid gap-2 w-80">
+                                            <button type="button" class="btn btn-success" id="fetchBatchStructureBtn">
+                                                <i class="bi bi-download me-1"></i>Fetch
+                                            </button>
+                                            <a href="{{ url_for('student_management_page') }}" class="btn btn-outline-secondary">
+                                                <i class="bi bi-box-arrow-up-right me-1"></i> Update student data
+                                            </a>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 <!-- Semesters Control Matrix -->
-                                <div class="col-12 col-lg-6">
+                                <div class="col-12 col-lg-4">
                                     <div class="d-flex align-items-center justify-content-between mb-2">
                                         <label class="form-label fw-bold small text-uppercase tracking-wider text-muted mb-0">Number of Semesters<span class="text-danger">*</span></label>
                                         <span class="badge bg-light text-secondary border rounded px-2 py-1 small fw-normal">Select Multiple</span>
@@ -341,7 +380,7 @@
                                 </div>
 
                                 <!-- Branches Control Matrix with Dynamic Inline Actions -->
-                                <div class="col-12 col-lg-6">
+                                <div class="col-12 col-lg-5">
                                     <div class="d-flex align-items-center justify-content-between mb-2">
                                         <label class="form-label fw-bold small text-uppercase tracking-wider text-muted mb-0">Active Academic Branches<span class="text-danger">*</span></label>
                                     </div>
@@ -388,10 +427,17 @@
             <!-- ================= ROW 3+: DYNAMIC SEMESTER BLOCKS ================= -->
             <div id="semesterBlocksContainer"></div>
 
-            <div class="text-center mt-4 mb-5" id="submitStructureWrapper">
-                <button type="submit" class="btn btn-admin px-4 py-2 d-none" id="submitStructureBtn">
-                    <i class="bi bi-save-fill me-2"></i>Save Structure
-                </button>
+            <div class="structure-actions d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mt-4 mb-5" id="submitStructureWrapper">
+                <span class="small text-muted">Save your changes before syncing the structure to Google Drive.</span>
+                <div class="d-flex flex-column flex-sm-row gap-2">
+                    <button type="submit" class="btn btn-admin px-4 py-2 d-none" id="submitStructureBtn">
+                        <i class="bi bi-save-fill me-2"></i>Save Batch Structure
+                    </button>
+                    <button form="sync_drive" type="submit" class="btn btn-google-drive px-4 py-2 d-none" id="syncStructureBtn">
+                        <img src="https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png" alt="" width="20" height="20">
+                        <span> Sync to Google Drive</span>
+                    </button>
+                </div>
             </div>
         </form>
 
@@ -497,8 +543,78 @@ document.addEventListener('DOMContentLoaded', function () {
     const container = document.getElementById('semesterBlocksContainer');
     const submitBtn = document.getElementById('submitStructureBtn');
     const syncBtn = document.getElementById('syncStructureBtn');
+    const syncForm = document.getElementById('sync_drive');
     const academicSessionInput = document.getElementById('academicSession');
     const checkboxContainer = document.getElementById('semesterCheckboxContainer');
+
+    document.getElementById('fetchBatchStructureBtn').addEventListener('click', async function () {
+        this.disabled = true;
+        try {
+            const response = await fetch("{{ url_for('fetch_batch_structure') }}", {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(`Request failed with status ${response.status}`);
+            }
+            const data = await response.json();
+            if (!data || !Array.isArray(data.sem_list) || !Array.isArray(data.branch_list) ||
+                !Array.isArray(data.section_list)) {
+                throw new Error('The server returned an invalid batch structure.');
+            }
+
+            const selectedSemesters = new Set(data.sem_list.map(semester => String(semester).trim()));
+            const selectedBranches = new Set(data.branch_list.map(branch => String(branch).trim()));
+            const structureRows = data.section_list.map(function (row) {
+                if (!row || typeof row !== 'object') {
+                    throw new Error('The server returned an invalid section row.');
+                }
+
+                const semester = String(row.semester ?? '').trim();
+                const branch = String(row.branch ?? '').trim();
+                if (!semester || !branch) {
+                    throw new Error('A section row is missing its semester or branch.');
+                }
+
+                return {
+                    sem: semester,
+                    branch,
+                    section: String(row.section ?? '').trim()
+                };
+            });
+            const structureData = buildDataFromExistingRows(structureRows);
+
+            checkboxContainer.querySelectorAll('.semester-checkbox').forEach(function (checkbox) {
+                checkbox.checked = selectedSemesters.has(checkbox.value);
+            });
+
+            branchCheckboxContainer.querySelectorAll('.branch-checkbox').forEach(function (checkbox) {
+                checkbox.checked = selectedBranches.has(checkbox.value);
+            });
+            selectedBranches.forEach(ensureBranchCheckbox);
+
+            selectedSemesters.forEach(function (semester) {
+                selectedBranches.forEach(function (branch) {
+                    if (!structureData[semester] || !structureData[semester][branch]) {
+                        structureData[semester] = structureData[semester] || {};
+                        structureData[semester][branch] = [{ section: '', group: '' }];
+                    }
+                });
+            });
+
+            renderStructure(structureData);
+            saveDraft();
+        } catch (error) {
+            console.error('Failed to fetch batch structure', error);
+            alert('Unable to fetch batch structure. Please try again.');
+        } finally {
+            this.disabled = false;
+        }
+    });
+
+    syncForm.addEventListener('submit', function () {
+        syncBtn.disabled = true;
+    });
 
      // Capture click events inside the branches matrix to process inline text button options deletes via event delegation
     branchCheckboxContainer.addEventListener('click', function(e) {
@@ -537,8 +653,44 @@ document.addEventListener('DOMContentLoaded', function () {
                     .map(cb => cb.value.trim());
     }
 
+    function ensureBranchCheckbox(branch) {
+        const existing = Array.from(branchCheckboxContainer.querySelectorAll('.branch-checkbox'))
+            .find(checkbox => checkbox.value === branch);
+        if (existing) return existing;
+
+        const item = document.createElement('div');
+        item.className = 'col-6 col-sm-4 branch-item target-custom';
+
+        const formCheck = document.createElement('div');
+        formCheck.className = 'form-check';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'form-check-input branch-checkbox';
+        checkbox.value = branch;
+        checkbox.checked = true;
+
+        let idSuffix = branchCheckboxContainer.querySelectorAll('.branch-checkbox').length;
+        let checkboxId = `student_branch_${idSuffix}`;
+        while (document.getElementById(checkboxId)) {
+            idSuffix += 1;
+            checkboxId = `student_branch_${idSuffix}`;
+        }
+        checkbox.id = checkboxId;
+
+        const label = document.createElement('label');
+        label.className = 'form-check-label fw-medium text-dark ms-1';
+        label.htmlFor = checkboxId;
+        label.textContent = branch;
+
+        formCheck.append(checkbox, label);
+        item.appendChild(formCheck);
+        branchCheckboxContainer.appendChild(item);
+        return checkbox;
+    }
+
     function addSectionPairRow(pairsContainer, sectionVal, groupVal) {
-        if (!sectionVal) {
+        if (sectionVal === undefined || sectionVal === null) {
             const existingRowsCount = pairsContainer.querySelectorAll('.section-pair-row').length;
             sectionVal = String.fromCharCode(65 + existingRowsCount);
         }
@@ -584,10 +736,10 @@ document.addEventListener('DOMContentLoaded', function () {
         rows.forEach(function (row) {
             const sem = String(row.sem);
             const branch = row.branch;
-            const raw = row.section || '';
+            const raw = String(row.section || '').trim();
             const idx = raw.lastIndexOf('-');
-            const section = idx > -1 ? raw.substring(0, idx) : raw;
-            const group = idx > -1 ? raw.substring(idx + 1) : '';
+            const section = idx > -1 ? raw.substring(0, idx).trim() : raw;
+            const group = idx > -1 ? raw.substring(idx + 1).trim() : '';
             data[sem] = data[sem] || {};
             data[sem][branch] = data[sem][branch] || [];
             data[sem][branch].push({ section: section, group: group });
@@ -620,7 +772,7 @@ document.addEventListener('DOMContentLoaded', function () {
         pairsContainer.className = 'section-pairs-container';
         branchBlock.appendChild(pairsContainer);
 
-        const rows = (priorRows && priorRows.length) ? priorRows : [{ section: '', group: '' }];
+        const rows = (priorRows && priorRows.length) ? priorRows : [{ section: undefined, group: '' }];
         rows.forEach(function (pr) { addSectionPairRow(pairsContainer, pr.section, pr.group); });
 
         col.appendChild(branchBlock);
@@ -768,7 +920,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const addBtn = e.target.closest('.add-pair-btn');
         if (addBtn) {
             const branchBlock = addBtn.closest('.branch-block');
-            addSectionPairRow(branchBlock.querySelector('.section-pairs-container'), '', '');
+            addSectionPairRow(branchBlock.querySelector('.section-pairs-container'), undefined, '');
             saveDraft();
             return;
         }
