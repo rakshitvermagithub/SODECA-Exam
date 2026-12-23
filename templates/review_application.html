@@ -1,0 +1,64 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    Review Application
+{% endblock %}
+
+{% block main %}
+{% include "message.html" %}
+<div class="page-wrapper">
+    <div class="container">
+        <div class="row justify-content-center">
+            <div class="col-12 col-lg-10 col-xl-9">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <a href="{{ url_for('fill_form', application_id=application_id, step=0) }}" class="btn btn-outline-primary">
+                        <i class="bi bi-arrow-left me-1"></i> Back to forms
+                    </a>
+                    <h2 class="form-title mb-0">Review Application</h2>
+                    <span style="width: 130px;"></span>
+                </div>
+
+                {% if forms | selectattr('completed', 'equalto', false) | list %}
+                    <div class="alert alert-warning" role="alert">
+                        Some forms are incomplete. Use the Edit button to finish them before submitting.
+                    </div>
+                {% endif %}
+
+                {% for form in forms %}
+                    <section class="card card-minimalist mb-4">
+                        <div class="card-header d-flex justify-content-between align-items-center bg-white">
+                            <h3 class="h5 mb-0">{{ form.title }}</h3>
+                            <div class="d-flex align-items-center gap-2">
+                                {% if form.completed %}
+                                    <span class="badge text-bg-success">Complete</span>
+                                {% else %}
+                                    <span class="badge text-bg-warning">Incomplete</span>
+                                {% endif %}
+                                <a href="{{ url_for('fill_form', application_id=application_id, step=form.position) }}" class="btn btn-sm btn-outline-primary">
+                                    Edit
+                                </a>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <dl class="row mb-0">
+                                {% for answer in form.answers %}
+                                    <dt class="col-sm-4">{{ answer.label }}</dt>
+                                    <dd class="col-sm-8">
+                                        {% if answer.value %}
+                                            {{ answer.value }}
+                                        {% else %}
+                                            <span class="text-muted">Not answered</span>
+                                        {% endif %}
+                                    </dd>
+                                {% endfor %}
+                            </dl>
+                        </div>
+                    </section>
+                {% else %}
+                    <div class="alert alert-info" role="status">There are no forms in this application.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

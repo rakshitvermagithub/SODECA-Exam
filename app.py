@@ -1,4 +1,5 @@
 import io
+import math
 
 from authlib.integrations.flask_client import OAuth
 from cs50 import SQL
@@ -1209,233 +1210,243 @@ def verify_student_details():
 @app.route("/fill_form/<int:application_id>/<int:step>", methods=["GET", "POST"])
 @login_required
 def fill_form(application_id, step):
-    # Safety fix    
-    # If user has not verified details
-    if session.get("verified_details") == None:
-        flash("Kindly confirm details by checking the checkbox", "warning")
-        return redirect("/verify_student_details")
-        
+
+    # 1. Verify application id with user_id and status
     user_id = session["user_id"]
-    application = db.execute(
-        "SELECT id FROM applications WHERE id = ? AND user_id = ?",
-        application_id, user_id
-    )
+    application = db.execute("""
+        SELECT id
+        FROM applications
+        WHERE id = ? AND user_id = ? AND status = 'draft'
+    """, application_id, user_id)
     if not application:
         abort(404)
 
-    form_count = db.execute(
-        "SELECT COUNT(*) AS total_count FROM application_forms WHERE application_id = ?",
-        application_id
-    )[0]["total_count"]
-    total_count = form_count
-    current_form_index = step
-    session["current_form_index"] = step
+    # 2. Get the total form counts
+    form_count = db.execute("""
+        SELECT COUNT(*) AS total_count
+        FROM application_forms
+        WHERE application_id = ?
+    """, application_id)[0]["total_count"]
+    if step < 0 or step >= form_count:
+        abort(404)
 
-    print(f"{current_form_index} and {total_count}")
-
-    # If all forms are completed
-    if step >= total_count:
-
-        print("I am about to pop out session hahaha!")
-        # Clean up the session
-        session.pop("selected_forms", None)
-        session.pop("current_form_index", None)
-        session.pop("academic_session", None)
-        session.pop("academic_term", None)
-        session.pop("student_details", None)
-
-        session["finished_all_forms"] = True
-
-        flash("Submission successfull! Kindly check your submissions on your submissions page", "success")
-        return redirect(url_for("sodeca_home"))
-
-    current_form_row = db.execute("""
+    # 3. Get the form name for the current step
+    form_row = db.execute("""
         SELECT form_name
         FROM application_forms
         WHERE application_id = ? AND position = ?
     """, application_id, step)
-    if not current_form_row:
+    if not form_row:
         abort(404)
+    form_name = form_row[0]["form_name"]
+    form_to_show = FORM_DEFINITIONS[form_name]
 
-    current_form = current_form_row[0]["form_name"]
-    form_to_show = FORM_DEFINITIONS[current_form]
+    # 4. Get the draft data for the current form if it exists
+    saved_row = db.execute("""
+        SELECT data
+        FROM application_forms_data
+        WHERE application_id = ? AND form_name = ?
+    """, application_id, form_name)
+    form_values = json.loads(saved_row[0]["data"] or "{}") if saved_row else {}
+    form_errors = {}
 
     if request.method == "POST":
-        if request.is_json:
-            data = request.get_json() or {}
-            
-            print("Received JSON:", data)
-            if data.get('skip') is True:
-                # Increment index stored in session
-                session['current_form_index'] = step + 1
-                
-                # Send back redirect URL for the GET request
-                return jsonify({
-                    "success": True,
-                    "redirect_url": url_for('fill_form', application_id=application_id, step=step + 1)
-                }), 200
-
-        # Initialise dict for text and radio inputs
-        form_inputs = {}
-        from_date = None
-        to_date = None
-
-        # Initialise in this scope the google_file_id
-        save_path = ""
-
-        # Check if certificate was submitted
-        if current_form != 'placement_offer' and 'certificate' not in request.files:
-            flash("No file part", "danger")
-            return redirect(request.url)
-
-        # Iterating through all input fields
         for field in form_to_show["fields"]:
-
-            field_title = field["field_label"]
             field_name = field["field_name"]
-            field_type = field["field_type"]
-            field_required = field["required"]
+            if field.get("field_type") == "file":
+                uploaded_file = request.files.get(field_name)
+                if uploaded_file and uploaded_file.filename:
+                    if allowed_file(uploaded_file.filename):
+                        filename = f"{uuid.uuid4().hex}_{secure_filename(uploaded_file.filename)}"
+                        uploaded_file.save(os.path.join(UPLOAD_FOLDER, filename))
+                        form_values[field_name] = filename
+                    else:
+                        form_errors[field_name] = "Invalid file type. Allowed files are PDF."
+            else:
+                form_values[field_name] = request.form.get(field_name, "")
 
-            # If input field is a date
-            if field_type == "date":
-                if request.form.get(field_name):
-                    date_string = request.form.get(field_name)
+        db.execute("""
+            INSERT INTO application_forms_data
+                (application_id, form_name, data, completed, updated_at)
+            VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
+            ON CONFLICT(application_id, form_name) DO UPDATE SET
+                data = excluded.data,
+                completed = 0,
+                updated_at = CURRENT_TIMESTAMP
+        """, application_id, form_name, json.dumps(form_values))
 
-                    try:
-                        # Parse the date string into a datetime object
-                        date_object = datetime.strptime(date_string, '%Y-%m-%d').date()
+        action = request.form.get("nav_action")
+        if action == "previous":
+            return redirect(url_for(
+                "fill_form", application_id=application_id, step=max(step - 1, 0)
+            ))
+        if action not in ("next", "review"):
+            abort(400)
+        if action == "review" and step != form_count - 1:
+            abort(400)
 
-                        if field_name == "to_date":
-                            to_date = date_object
-                        if field_name == "from_date":
-                            from_date = date_object
+        for field in form_to_show["fields"]:
+            field_name = field["field_name"]
+            value = str(form_values.get(field_name, "") or "").strip()
+            validation = field.get("field_validation", {})
+            dependency = field.get("depends_on")
+            is_visible = not dependency or (
+                str(form_values.get(dependency["field"], "")) == str(dependency["value"])
+            )
+            required = field.get("required", False) or (
+                is_visible and field.get("required_if_visible", False)
+            )
 
-                        # After succesful parsing only, Append in form_inputs
-                        form_inputs[field_name] = date_string
+            if not is_visible:
+                continue
+            if required and not value:
+                form_errors.setdefault(field_name, f"{field['field_label']} is required.")
+                continue
+            if not value:
+                continue
 
-                    except ValueError:
-                        flash("Invalid date format submitted.")
-                        return redirect(request.url)
-
-            elif field_type == "file":
-
-                # As certificate is required in every form
-                certificate = request.files[field_name]
-
-                # Check if the user selected a file
-                if certificate.filename == "":
-                    flash("No selected file", "danger")
-                    return redirect(request.url)
-
-                # Check if file is valid and has an allowed extension
-                if certificate and allowed_file(certificate.filename):
-                    
-                    # If its placement offers then do not rename pdf
-                    if current_form != 'placement_offer':
-                        # Get student_name and unversity_roll_no
-                        student_details = db.execute(
-                            """SELECT university_roll_no, student_name FROM
-                            student_details WHERE student_user_id = ?""", user_id
+            options = field.get("options", [])
+            if options and value not in {str(option["value"]) for option in options}:
+                form_errors.setdefault(field_name, "Select a valid option.")
+                continue
+            
+            if "min_length" in validation and len(value) < validation["min_length"]:
+                form_errors.setdefault(
+                    field_name,
+                    f"Enter at least {validation['min_length']} characters."
+                )
+            if "max_length" in validation and len(value) > validation["max_length"]:
+                form_errors.setdefault(
+                    field_name,
+                    f"Enter no more than {validation['max_length']} characters."
+                )
+            if "min" in validation:
+                try:
+                    numeric_value = float(value)
+                except ValueError:
+                    form_errors.setdefault(field_name, "Enter a valid number.")
+                else:
+                    if not math.isfinite(numeric_value):
+                        form_errors.setdefault(field_name, "Enter a valid number.")
+                    elif numeric_value < validation["min"]:
+                        form_errors.setdefault(
+                            field_name,
+                            f"Enter a value of at least {validation['min']}."
                         )
 
-                        # Get file extension eg. ".pdf"
-                        file_extension = os.path.splitext(certificate.filename)[1]
+            # Validate date
+            if field.get("field_type") == "date":
+                try:
+                    field_date = datetime.strptime(value, "%Y-%m-%d").date()
+                except ValueError:
+                    form_errors.setdefault(field_name, "Enter a valid date.")
+                    continue
+                if validation.get("max_date") == "today" and field_date > date.today():
+                    form_errors.setdefault(field_name, "Date cannot be in the future.")
+                after_field = validation.get("after_field")
+                if after_field and form_values.get(after_field):
+                    try:
+                        previous_date = datetime.strptime(
+                            form_values[after_field], "%Y-%m-%d"
+                        ).date()
+                    except ValueError:
+                        form_errors.setdefault(after_field, "Enter a valid date.")
+                    else:
+                        if field_date <= previous_date:
+                            form_errors.setdefault(
+                                field_name, "Date must be after the start date."
+                            )
 
-                        # Rename the file in format universityroll_studentname_eventname
-                        uni_roll_no = student_details[0]["university_roll_no"]
-                        student_name = student_details[0]["student_name"]
-                        event_name = request.form.get("event_title", "unknown_event")
+        if form_errors:
+            return render_template(
+                "fill_form.html",
+                form_to_show=form_to_show,
+                form_values=form_values,
+                form_errors=form_errors,
+                count=step+1,
+                total=form_count,
+                progress_width=((step + 1) / form_count) * 100,
+            )
 
-                        certificate.filename = f"{uni_roll_no}_{student_name}_{event_name}{file_extension}"
+        db.execute("""
+            UPDATE application_forms_data
+            SET completed = 1, updated_at = CURRENT_TIMESTAMP
+            WHERE application_id = ? AND form_name = ?
+        """, application_id, form_name)
+        db.execute("""
+            UPDATE applications
+            SET last_step = MAX(last_step, ?), updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND user_id = ?
+        """, step + 1, application_id, user_id)
 
-                    # Secure the filename to prevent security risks (e.g., directory traversal)
-                    filename = secure_filename(certificate.filename)
-                    
-                    # Handle duplicate filenames by adding a number in parentheses
-                    base_name, extension = os.path.splitext(filename)
-                    save_path = os.path.join(UPLOAD_FOLDER, filename)
-                    counter = 1
-                    
-                    while os.path.exists(save_path):
-                        filename = f"{base_name}({counter}){extension}"
-                        save_path = os.path.join(UPLOAD_FOLDER, filename)
-                        counter += 1
-                    
-                    # Save filename in form_inputs
-                    form_inputs[field_name] = filename
+        if step == form_count - 1:
+            return redirect(url_for("review_application", application_id=application_id))
+        return redirect(url_for(
+            "fill_form", application_id=application_id, step=step + 1
+        ))
 
-                    # Save the file to the local server
-                    certificate.save(save_path)
-                else:
-                    flash("Invalid file type. Allowed types are: pdf", "danger")
-                    return redirect(request.url)
-            # Text and Radio inputs
-            else:
-                # Update form_inputs dict
-                if request.form.get(field_name):
-                    form_inputs[field_name] = request.form.get(field_name)
-                # TODO: Error Handling
+    return render_template(
+        "fill_form.html",
+        form_to_show=form_to_show,
+        form_values=form_values,
+        form_errors=form_errors,
+        count=step,
+        total=form_count,
+        progress_width=((step) / form_count) * 100,
+    )
 
-            # If any required input is missing
-            if field_required and not form_inputs.get(field_name):
-                # flash error
-                flash(f"Submission Failed: {field_title} is required!", "danger")
-                return redirect(request.url)
 
-            # Debugging
-            try:
-                print(f"{field_title}: {form_inputs[field_name]}")
-            except KeyError:
-                print(f"{field_title}: Not a Required Key")
+@app.route("/applications/<int:application_id>/review")
+@login_required
+def review_application(application_id):
+    application = db.execute("""
+        SELECT id
+        FROM applications
+        WHERE id = ? AND user_id = ? AND status = 'draft'
+    """, application_id, session["user_id"])
+    if not application:
+        abort(404)
 
-        # Error checking using "date_object"
-        if from_date and to_date:
-            if from_date > to_date:
-                print(f"from_date: {from_date} > to_date: {to_date} ")
-                flash("Error: From date is greater than To date", "danger")
-                return redirect(request.url)
-            today = date.today()
-            if from_date > today or to_date > today:
-                print(f"today: {today}, from_date: {from_date}, to_date: {to_date} ")
-                flash("Error: Dates cannot be for in future activites", "danger")
-                return redirect(request.url)
+    application_forms = db.execute("""
+        SELECT form_name, position
+        FROM application_forms
+        WHERE application_id = ?
+        ORDER BY position
+    """, application_id)
 
-        if save_path:
+    forms = []
+    for application_form in application_forms:
+        form_name = application_form["form_name"]
+        form_definition = FORM_DEFINITIONS[form_name]
+        saved_row = db.execute("""
+            SELECT data, completed
+            FROM application_forms_data
+            WHERE application_id = ? AND form_name = ?
+        """, application_id, form_name)
+        saved = saved_row[0] if saved_row else {"data": "{}", "completed": 0}
+        saved_data = json.loads(saved["data"] or "{}")
 
-            form_fields = form_inputs.keys()
-            form_fields_sql = ",".join(form_fields) # Make a list of inputs separated by ","
-            placeholder_sql = ",".join(["?"]*len(form_inputs)) # eg. "?,?,?..."
-            values_list = list(form_inputs.values()) # eg. ["Value1", "Value2"...]
-            # eg. "field1 = excluded.field1, field2 = excluded.field2..."
-            update_clause = ", ".join([f"{field} = excluded.{field}" for field in form_fields]) 
+        answers = []
+        for field in form_definition["fields"]:
+            value = saved_data.get(field["field_name"])
+            for option in field.get("options", []):
+                if str(option["value"]) == str(value):
+                    value = option["label"]
+                    break
+            answers.append({"label": field["field_label"], "value": value})
 
-            try:
-                # Dynamically store form entries in respective tables in database
-                db.execute(f"""
-                    INSERT INTO {current_form} (student_id, sem, branch, section, academic_session, academic_term, {form_fields_sql}, full_path, google_file_id, status, submitted_at)
-                    VALUES(?, ?, ?, ?, ?, ?, {placeholder_sql}, ?, ?, ?, datetime('now', '+5 hours', '+30 minutes'))
-                """, session["user_id"], session.get("student_details")["semester"], session.get("student_details")["branch"], session.get("student_details")["section"],
-                session.get("academic_session"), session.get("academic_term"), *values_list, # *values_list gives a string eg. "Value1", "Value2"...
-                save_path, "pending", "pending")
+        forms.append({
+            "title": form_definition["title"],
+            "position": application_form["position"],
+            "completed": bool(saved["completed"]),
+            "answers": answers,
+        })
 
-            except Exception as e:
-                print(f"Database error: {e}", file=sys.stderr)
-                flash("A database error occurred while saving the form. Please try again later.", "danger")
-
-                # IMPORTANT: If the DB save fails, we should delete the file we just saved
-
-                return redirect(request.url)
-
-        # Update form number
-        session["current_form_index"] += 1
-
-        # Form submission successful, show success page
-        percentage = ((current_form_index+1) / total_count) * 100
-        return render_template("fill_form.html", success=True, form_to_show=form_to_show, count=current_form_index, progress_width=percentage, total=total_count)
-
-    # Just show the form to be filled
-    percentage = (current_form_index / total_count) * 100
-    return render_template("fill_form.html", success=False, form_to_show=form_to_show, count=current_form_index, progress_width = percentage, total=total_count)
+    return render_template(
+        "review_application.html",
+        application_id=application_id,
+        forms=forms,
+    )
 
 # View user submissions route
 @app.route("/your_submissions", methods=["GET", "POST"])
