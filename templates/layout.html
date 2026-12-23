@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap" rel="stylesheet">
     <!-- CSS -->
-    <link rel="stylesheet" href="../static/style.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
     <!-- DataTable -->
     <link rel="stylesheet" href="https://cdn.datatables.net/2.3.7/css/dataTables.dataTables.css" />
@@ -25,13 +25,12 @@
 </head>
 
 <body>
-    {% if not request.path.startswith('/fill_form') %}
     <header class="sticky-top">
         <!-- Changed navbar-light bg-white to navbar-dark to ensure proper contrast against the dark red background -->
         <nav class="navbar navbar-expand-lg navbar-dark head">
             <div class="container-fluid">
                 <a class="navbar-brand d-flex align-items-center" href="{{ url_for('sodeca_home' )}}">
-                    <img src="../static/skit_logo.png" alt="Logo" class="d-inline-block me-2" height="50px">
+                    <img src="{{ url_for('static', filename='skit_logo.png') }}" alt="Logo" class="d-inline-block me-2" height="50px">
                     <span class="fs-4 text-white">SODECA Exam</span>
                 </a>
                 
@@ -105,7 +104,6 @@
             </div>
         </nav>
     </header>
-    {% endif %}
 
     <!-- Offcanvas Menu for Mobile -->
     <div class="offcanvas offcanvas-end" tabindex="-1" id="offcanvasNavbar" aria-labelledby="offcanvasNavbarLabel">
@@ -145,7 +143,6 @@
         {% block main %}{% endblock %}
     </main>
 
-    {% if not request.path.startswith('/fill_form') %}
     <!-- Scroll to Top Button -->
     <button id="scrollTopBtn" class="btn rounded-circle shadow" title="Go to top">
         <i class="bi bi-arrow-up"></i>
@@ -166,7 +163,6 @@
             </div>
         </div>
     </footer>
-    {% endif %}
     {% block script %}
     {% endblock %}
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
